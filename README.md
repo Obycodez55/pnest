@@ -10,13 +10,13 @@ Early prototype, version 0.1.0. It is not published to npm yet, so install it fr
 
 | Command | State |
 | --- | --- |
-| `pnest template <name>`, `pnest template list` | Works |
-| `pnest plugin list`, `add`, `remove` | Not working yet. The CLI looks for plugins in `packages/cli/plugins` instead of `packages/plugins`, so it finds none. |
-| `pnest new`, `build`, `start`, `generate`, `add`, `info` | Not working yet. The command is forwarded to the Nest CLI without its name, so `pnest new my-app` runs `nest my-app`. |
+| `pnest new`, `build`, `start`, `generate`, `add`, `info` | Works. Forwarded to the Nest CLI with the same arguments. |
+| `pnest template <name>`, `pnest template list` | Works. The `rest-api` project it generates doesn't compile yet (see below). |
+| `pnest plugin list`, `add`, `remove` | Partly. Plugins are found and recorded in `pnest.json`, but `add` can't install or set them up yet because the plugin packages are not on npm. |
 
 ## Install from source
 
-You need Node.js 22.12 or newer and npm.
+You need Node.js 22.12 or newer and npm. `pnest new` also needs the Nest CLI installed globally (`npm install -g @nestjs/cli`), because there is no project-local copy to use yet.
 
 ```bash
 git clone https://github.com/Obycodez55/pnest.git
@@ -29,6 +29,21 @@ pnest --version   # 0.1.0
 ```
 
 To remove it later, run `npm rm -g @pnest/cli`.
+
+## Nest commands
+
+```bash
+pnest new my-app
+pnest generate module users
+pnest start --watch
+```
+
+These run the Nest CLI with the same arguments. PNest uses the project's own `node_modules/.bin/nest` when there is one, and a global `nest` otherwise. Commands PNest doesn't know, such as the `g` shorthand, are forwarded too:
+
+```text
+$ pnest g s users
+Forwarding command to NestJS CLI: g s users
+```
 
 ## Create a project from a template
 
@@ -65,19 +80,27 @@ The `rest-api` template (in `packages/templates/rest-api`) sets up:
 - config files for development, test and production in `src/config/environment` (the `ConfigModule` that loads them is not imported in `AppModule` yet)
 - Jest unit and e2e test setup
 
-The generated project's `npm run build` and `npm run start:dev` scripts call `pnest build` and `pnest start`, so they hit the forwarding bug above. Until it is fixed, run `npx nest build` and `npx nest start --watch` inside the project.
+The generated project's `npm run build` and `npm run start:dev` call `pnest build` and `pnest start`, so `pnest` has to be on your PATH. Right now both stop with type errors: the template depends on `@faker-js/faker` 9, whose type definitions need TypeScript 5, while the template pins TypeScript 4.
 
 ## Plugins
 
 ```bash
 pnest plugin list
 pnest plugin add <name> [--provider <provider>]
+pnest plugin list --installed
 pnest plugin remove <name>
 ```
 
 One plugin exists so far: `logger`, with `winston` and `pino` providers (`packages/plugins/logger`). Auth, email, upload and config plugins are planned but not started.
 
-When it works, `pnest plugin add`, run from a Nest project folder:
+```text
+$ pnest plugin list
+[CLI] Available plugins:
+
+  ● logger (0.1.0): Logging integration for NestJS applications
+```
+
+`pnest plugin add`, run from a Nest project folder:
 
 1. Looks the plugin up in `packages/plugins`.
 2. Asks you to pick a provider if the plugin has more than one, unless you pass `--provider`.
@@ -86,15 +109,18 @@ When it works, `pnest plugin add`, run from a Nest project folder:
 5. Runs `npm install @pnest/plugin-<name>`.
 6. Runs the plugin's setup and prints the import to add to `app.module.ts`. It does not edit the file for you yet.
 
-Today it stops at step 1:
+Steps 5 and 6 fail for now because `@pnest/plugin-logger` is not on npm, so the plugin is only recorded in `pnest.json`:
 
 ```text
-$ pnest plugin add logger
-Warning: Could not read plugins directory.
-[CLI] ✖️ Plugin "logger" not found.
+$ pnest plugin add logger --provider winston
+Installing @pnest/plugin-logger...
+npm error 404 Not Found - GET https://registry.npmjs.org/@pnest%2fplugin-logger - Not found
+...
+Warning: Could not install @pnest/plugin-logger package. It may not exist yet.
+Continuing with plugin setup...
+Warning: Could not load plugin module. It may not exist yet.
+Plugin was added to configuration but not fully set up.
 ```
-
-Step 5 would also fail for now, because `@pnest/plugin-logger` is not on npm.
 
 ## Repository layout
 
