@@ -1,5 +1,5 @@
 // packages/plugins/logger/src/index.ts
-import type { PNestPlugin } from '@pnest/cli';
+import type { PluginModuleConfig, PNestPlugin } from '@pnest/cli';
 
 // Export all the components for direct usage
 export * from './logger.module';
@@ -42,42 +42,46 @@ class LoggerPlugin implements PNestPlugin {
     console.log('Cleaning up logger plugin');
   }
 
-  getModuleImport(provider: string): string {
+  getModuleConfig(provider: string): PluginModuleConfig {
     switch (provider) {
       case 'winston':
-        return `
-import { LoggerModule } from '@pnest/plugin-logger';
-
-// Add to imports array:
-LoggerModule.forRoot({
+        return {
+          importName: 'LoggerModule',
+          importFrom: '@pnest/plugin-logger',
+          moduleExpression: `LoggerModule.forRoot({
   provider: 'winston',
   isGlobal: true,
   // Passed to winston.createLogger(). Setting \`transports\` replaces the
   // default console transport.
   providerOptions: {
     level: 'info',
-  }
-})`;
+  },
+})`,
+        };
       case 'pino':
-        return `
-import { LoggerModule } from '@pnest/plugin-logger';
-
-// Add to imports array:
-LoggerModule.forRoot({
+        return {
+          importName: 'LoggerModule',
+          importFrom: '@pnest/plugin-logger',
+          moduleExpression: `LoggerModule.forRoot({
   provider: 'pino',
   isGlobal: true,
+  // Passed to pino(). The default transport is pino-pretty.
   providerOptions: {
-    transport: {
-      target: 'pino-pretty',
-      options: {
-        colorize: true
-      }
-    }
-  }
-})`;
+    level: 'info',
+  },
+})`,
+        };
       default:
         throw new Error(`Unsupported provider: ${provider}`);
     }
+  }
+
+  getModuleImport(provider: string): string {
+    const { importName, importFrom, moduleExpression } = this.getModuleConfig(provider);
+    return `import { ${importName} } from '${importFrom}';
+
+// Add to the @Module imports array:
+${moduleExpression}`;
   }
 }
 

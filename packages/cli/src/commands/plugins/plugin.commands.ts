@@ -22,6 +22,7 @@ export class PluginCommands {
             .command('add <plugin>')
             .description('Add a plugin to your project')
             .option('-p, --provider <provider>', 'Specify provider to use')
+            .option('--skip-module', "Don't edit app.module.ts; print the code to add instead")
             .action(this.pluginHandler.addPlugin);
 
         // Remove command

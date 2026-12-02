@@ -12,7 +12,7 @@ Early prototype, version 0.1.0. It is not published to npm yet, so install it fr
 | --- | --- |
 | `pnest new`, `build`, `start`, `generate`, `add`, `info` | Works. Forwarded to the Nest CLI with the same arguments, including the `n`, `g` and `i` shorthands. |
 | `pnest template <name>`, `pnest template list` | Works. The generated `rest-api` project builds, lints and passes its unit and e2e tests. |
-| `pnest plugin list`, `add`, `remove` | Works from a source install. `add` installs the plugin into your project from a tarball and prints the import to add to `app.module.ts`; it doesn't edit the file yet. |
+| `pnest plugin list`, `add`, `remove` | Works from a source install. `add` installs the plugin into your project from a tarball and adds it to `app.module.ts`; `remove` takes it out again. |
 
 ## Install from source
 
@@ -90,7 +90,7 @@ The generated project's npm scripts run the Nest CLI from its own dev dependenci
 
 ```bash
 pnest plugin list
-pnest plugin add <name> [--provider <provider>]
+pnest plugin add <name> [--provider <provider>] [--skip-module]
 pnest plugin list --installed
 pnest plugin remove <name>
 ```
@@ -110,7 +110,8 @@ $ pnest plugin list
 2. Asks you to pick a provider if the plugin has more than one, unless you pass `--provider`.
 3. Checks that `package.json` lists `@nestjs/core` or `@nestjs/common` (or `@nestjs/cli` as a dev dependency).
 4. Builds the plugin and packs it into `.pnest/plugins/` in your project, then installs that tarball. `package.json` gets `"@pnest/plugin-logger": "file:.pnest/plugins/pnest-plugin-logger-0.1.0.tgz"`. Commit `.pnest/` so the project still installs on other machines and in CI.
-5. Runs the plugin's setup, records the plugin and provider in `pnest.json`, and prints the import to add to `app.module.ts`. It doesn't edit the file for you yet.
+5. Runs the plugin's setup and records the plugin and provider in `pnest.json`.
+6. Adds the import and the module to `app.module.ts` (under `sourceRoot` from `nest-cli.json`, `src` by default). Only those lines change, and running it again changes nothing. If the file isn't there, or its `@Module` `imports` isn't a plain array, it leaves the file alone and prints the code to add instead. So does `--skip-module`.
 
 The plugin packages aren't on npm yet, so this needs PNest installed from source. Once they are published, plugins without a local copy will install from npm.
 
@@ -119,22 +120,32 @@ $ pnest plugin add logger --provider winston
 added 48 packages in 8s
 Setting up logger plugin with provider: winston
 [CLI] ✔ Plugin "logger" with provider "winston" installed.
+[CLI] ✔ Added it to src/app.module.ts.
+```
 
-[CLI] Add it to your AppModule:
+```diff
+ import { AppService } from './app.service';
++import { LoggerModule } from '@pnest/plugin-logger';
 
-import { LoggerModule } from '@pnest/plugin-logger';
-
-// Add to imports array:
-LoggerModule.forRoot({
-  provider: 'winston',
-  isGlobal: true,
-  ...
-})
+ @Module({
+-  imports: [],
++  imports: [
++    LoggerModule.forRoot({
++      provider: 'winston',
++      isGlobal: true,
++      // Passed to winston.createLogger(). Setting `transports` replaces the
++      // default console transport.
++      providerOptions: {
++        level: 'info',
++      },
++    }),
++  ],
+   controllers: [AppController],
 ```
 
 To send Nest's own logs through it as well, create the app with `{ bufferLogs: true }` and call `app.useLogger(app.get(LoggerService))`.
 
-`pnest plugin remove <name>` runs the plugin's cleanup, uninstalls the package, deletes its tarball and removes it from `pnest.json`.
+`pnest plugin remove <name>` runs the plugin's cleanup, removes it from `app.module.ts`, uninstalls the package, deletes its tarball and removes it from `pnest.json`. It keeps the import if something else in the file still uses it.
 
 ## Repository layout
 

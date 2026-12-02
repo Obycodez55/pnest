@@ -9,6 +9,7 @@ import {
     PNestPlugin,
 } from "./plugin.interface";
 import { NestUtils } from '../nest/nest.utils';
+import { addPluginToModule, ModuleWiringError, removePluginFromModule } from './module-wiring.utils';
 import { PLUGINS_DIR } from '../../utils/paths.utils';
 
 const CONFIG_FILE = 'pnest.json';
@@ -16,10 +17,23 @@ const CONFIG_FILE = 'pnest.json';
 /** Where `plugin add` puts packed plugin tarballs, relative to the project. */
 export const VENDORED_PLUGINS_DIR = path.join('.pnest', 'plugins');
 
+/** What happened to the project's root module. */
+export type ModuleUpdate =
+    | { status: 'updated'; file: string }
+    | { status: 'unchanged'; file: string }
+    /** Not edited; `reason` says why, and the user adds the code by hand. */
+    | { status: 'manual'; reason: string };
+
 export interface InstallResult {
     plugin: InstalledPlugin;
-    /** Code the user adds to their AppModule. */
+    /** Code to add to the AppModule by hand when `moduleUpdate` is manual. */
     moduleImport: string;
+    moduleUpdate: ModuleUpdate;
+}
+
+export interface InstallOptions {
+    /** Edit the root module (default true). */
+    updateModule?: boolean;
 }
 
 export class PluginUtils {
@@ -66,7 +80,12 @@ export class PluginUtils {
      * `.pnest/plugins/` and installed from that tarball, so the project keeps
      * working on other machines. Others are installed from npm.
      */
-    static async installPlugin(plugin: AvailablePlugin, provider: string, cwd: string = process.cwd()): Promise<InstallResult> {
+    static async installPlugin(
+        plugin: AvailablePlugin,
+        provider: string,
+        cwd: string = process.cwd(),
+        options: InstallOptions = {},
+    ): Promise<InstallResult> {
         if (!await NestUtils.isNestProject(cwd)) {
             throw new Error('Not a NestJS project. Please run this command in a NestJS project directory.');
         }
@@ -94,14 +113,18 @@ export class PluginUtils {
         config.plugins.push(installed);
         await PluginUtils.writeConfig(cwd, config);
 
-        return { plugin: installed, moduleImport: instance.getModuleImport(provider) };
+        const moduleUpdate = options.updateModule === false
+            ? { status: 'manual' as const, reason: 'you passed --skip-module' }
+            : await PluginUtils.updateRootModule(instance, provider, cwd, 'add');
+
+        return { plugin: installed, moduleImport: instance.getModuleImport(provider), moduleUpdate };
     }
 
     /**
      * Remove a plugin from a project: run its cleanup, npm-uninstall it, delete
      * its vendored tarball, and drop it from pnest.json.
      */
-    static async removePlugin(pluginName: string, cwd: string = process.cwd()): Promise<void> {
+    static async removePlugin(pluginName: string, cwd: string = process.cwd()): Promise<ModuleUpdate> {
         const config = await PluginUtils.readConfig(cwd);
         const index = config.plugins.findIndex(p => p.name === pluginName);
         if (index === -1) {
@@ -110,10 +133,17 @@ export class PluginUtils {
         const installed = config.plugins[index];
         const packageName = installed.packageName || `@pnest/plugin-${pluginName}`;
 
+        // Load the plugin while it's still installed, to clean up and unwire it.
+        let moduleUpdate: ModuleUpdate = { status: 'manual', reason: `${packageName} could not be loaded` };
+        let instance: PNestPlugin | undefined;
         try {
-            await PluginUtils.loadProjectPlugin(packageName, cwd).cleanup();
+            instance = PluginUtils.loadProjectPlugin(packageName, cwd);
+            await instance.cleanup();
         } catch (error) {
             console.warn(`Warning: could not run cleanup for ${packageName}: ${error.message}`);
+        }
+        if (instance) {
+            moduleUpdate = await PluginUtils.updateRootModule(instance, installed.provider, cwd, 'remove');
         }
 
         await PluginUtils.npm(['uninstall', packageName], cwd);
@@ -130,6 +160,57 @@ export class PluginUtils {
 
         config.plugins.splice(index, 1);
         await PluginUtils.writeConfig(cwd, config);
+        return moduleUpdate;
+    }
+
+    /**
+     * Add the plugin to (or remove it from) the project's root module. Never
+     * throws: anything it can't do safely comes back as a manual step.
+     */
+    static async updateRootModule(
+        plugin: PNestPlugin,
+        provider: string,
+        cwd: string,
+        action: 'add' | 'remove',
+    ): Promise<ModuleUpdate> {
+        if (typeof plugin.getModuleConfig !== 'function') {
+            return { status: 'manual', reason: 'this plugin does not describe its module' };
+        }
+        const file = await PluginUtils.findRootModule(cwd);
+        if (!file) {
+            return { status: 'manual', reason: 'no app.module.ts was found' };
+        }
+        const relative = path.relative(cwd, file);
+        try {
+            const source = await fs.readFile(file, 'utf8');
+            const config = plugin.getModuleConfig(provider);
+            const result = action === 'add'
+                ? addPluginToModule(source, config, file)
+                : removePluginFromModule(source, config, file);
+            if (!result.changed) {
+                return { status: 'unchanged', file: relative };
+            }
+            await fs.writeFile(file, result.source);
+            return { status: 'updated', file: relative };
+        } catch (error) {
+            const reason = error instanceof ModuleWiringError ? `${relative}: ${error.message}` : error.message;
+            return { status: 'manual', reason };
+        }
+    }
+
+    /** `<sourceRoot>/app.module.ts`, with sourceRoot from nest-cli.json (default `src`). */
+    static async findRootModule(cwd: string): Promise<string | undefined> {
+        let sourceRoot = 'src';
+        const nestCliPath = path.join(cwd, 'nest-cli.json');
+        if (await fs.pathExists(nestCliPath)) {
+            try {
+                sourceRoot = (await fs.readJson(nestCliPath)).sourceRoot || sourceRoot;
+            } catch {
+                // Keep the default when nest-cli.json isn't plain JSON.
+            }
+        }
+        const file = path.join(cwd, sourceRoot, 'app.module.ts');
+        return await fs.pathExists(file) ? file : undefined;
     }
 
     /**

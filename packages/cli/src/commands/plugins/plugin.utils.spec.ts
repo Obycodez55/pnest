@@ -131,4 +131,64 @@ describe('PluginUtils', () => {
             expect(await PluginUtils.getInstalledPlugins(tmp)).toEqual(config.plugins);
         });
     });
+
+    describe('updateRootModule', () => {
+        const STARTER_MODULE = [
+            "import { Module } from '@nestjs/common';",
+            '',
+            '@Module({',
+            '  imports: [],',
+            '})',
+            'export class AppModule {}',
+            '',
+        ].join('\n');
+        const plugin = {
+            name: 'fake', version: '1.0.0', description: '', dependencies: {}, providers: ['alpha'],
+            setup: async () => undefined,
+            cleanup: async () => undefined,
+            getModuleImport: () => 'snippet',
+            getModuleConfig: (provider: string) => ({
+                importName: 'FakeModule',
+                importFrom: '@pnest/plugin-fake',
+                moduleExpression: `FakeModule.forRoot('${provider}')`,
+            }),
+        };
+
+        it('adds the plugin to src/app.module.ts once, then removes it', async () => {
+            const file = path.join(tmp, 'src', 'app.module.ts');
+            await fs.outputFile(file, STARTER_MODULE);
+
+            expect(await PluginUtils.updateRootModule(plugin, 'alpha', tmp, 'add'))
+                .toEqual({ status: 'updated', file: path.join('src', 'app.module.ts') });
+            expect(await fs.readFile(file, 'utf8')).toContain("FakeModule.forRoot('alpha'),");
+            expect(await fs.readFile(file, 'utf8')).toContain("import { FakeModule } from '@pnest/plugin-fake';");
+
+            expect((await PluginUtils.updateRootModule(plugin, 'alpha', tmp, 'add')).status).toBe('unchanged');
+
+            expect((await PluginUtils.updateRootModule(plugin, 'alpha', tmp, 'remove')).status).toBe('updated');
+            expect(await fs.readFile(file, 'utf8')).toBe(STARTER_MODULE);
+        });
+
+        it("uses nest-cli.json's sourceRoot", async () => {
+            await fs.outputJson(path.join(tmp, 'nest-cli.json'), { sourceRoot: 'apps/api/src' });
+            await fs.outputFile(path.join(tmp, 'apps', 'api', 'src', 'app.module.ts'), STARTER_MODULE);
+
+            expect(await PluginUtils.updateRootModule(plugin, 'alpha', tmp, 'add'))
+                .toEqual({ status: 'updated', file: path.join('apps', 'api', 'src', 'app.module.ts') });
+        });
+
+        it('falls back to manual steps instead of failing', async () => {
+            expect(await PluginUtils.updateRootModule(plugin, 'alpha', tmp, 'add'))
+                .toEqual({ status: 'manual', reason: 'no app.module.ts was found' });
+
+            await fs.outputFile(path.join(tmp, 'src', 'app.module.ts'), '@Module({ imports: shared })\nexport class AppModule {}\n');
+            expect(await PluginUtils.updateRootModule(plugin, 'alpha', tmp, 'add')).toEqual({
+                status: 'manual',
+                reason: `${path.join('src', 'app.module.ts')}: the @Module \`imports\` value is not an array literal`,
+            });
+
+            const { getModuleConfig, ...withoutConfig } = plugin;
+            expect((await PluginUtils.updateRootModule(withoutConfig, 'alpha', tmp, 'add')).status).toBe('manual');
+        });
+    });
 });

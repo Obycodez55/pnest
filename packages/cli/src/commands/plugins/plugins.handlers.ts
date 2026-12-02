@@ -79,10 +79,19 @@ export class PluginHandlers {
                 return;
             }
 
-            const { moduleImport } = await PluginUtils.installPlugin(pluginToInstall, provider);
+            const { moduleImport, moduleUpdate } = await PluginUtils.installPlugin(
+                pluginToInstall, provider, process.cwd(), { updateModule: !options.skipModule },
+            );
             logger.success(`Plugin "${pluginName}" with provider "${provider}" installed.`);
-            logger.section('Add it to your AppModule:');
-            console.log(moduleImport.trim());
+            if (moduleUpdate.status === 'updated') {
+                logger.success(`Added it to ${moduleUpdate.file}.`);
+            } else if (moduleUpdate.status === 'unchanged') {
+                logger.info(`${moduleUpdate.file} already imports it.`);
+            } else {
+                logger.info(`Didn't edit your AppModule (${moduleUpdate.reason}).`);
+                logger.section('Add it to your AppModule:');
+                console.log(moduleImport.trim());
+            }
         } catch (error) {
             logger.error(`Failed to install plugin: ${error.message}`);
             process.exitCode = 1;
@@ -91,8 +100,13 @@ export class PluginHandlers {
 
     async removePlugin(pluginName: string) {
         try {
-            await PluginUtils.removePlugin(pluginName);
-            logger.success(`Plugin "${pluginName}" removed. Remove its import from your AppModule too.`);
+            const moduleUpdate = await PluginUtils.removePlugin(pluginName);
+            logger.success(`Plugin "${pluginName}" removed.`);
+            if (moduleUpdate.status === 'updated') {
+                logger.success(`Removed it from ${moduleUpdate.file}.`);
+            } else if (moduleUpdate.status === 'manual') {
+                logger.info(`Didn't edit your AppModule (${moduleUpdate.reason}). Remove its import there yourself.`);
+            }
         } catch (error) {
             logger.error(`Failed to remove plugin: ${error.message}`);
             process.exitCode = 1;
