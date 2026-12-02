@@ -1,191 +1,206 @@
 import * as path from "path";
-import { InstalledPlugin, PluginManifest, PNestPlugin } from "./plugin.interface";
 import fs from 'fs-extra';
-import chalk from "chalk";
 import execa from "execa";
+import {
+    AvailablePlugin,
+    InstalledPlugin,
+    PluginManifest,
+    PNestConfig,
+    PNestPlugin,
+} from "./plugin.interface";
 import { NestUtils } from '../nest/nest.utils';
+import { PLUGINS_DIR } from '../../utils/paths.utils';
 
-// From dist/commands/plugins (or src/commands/plugins) up to packages/plugins.
-const PLUGIN_REGISTRY_PATH = path.join(__dirname, '../../../../plugins');
-const PROJECT_CONFIG_PATH = path.join(process.cwd(), 'pnest.json');
+const CONFIG_FILE = 'pnest.json';
+
+/** Where `plugin add` puts packed plugin tarballs, relative to the project. */
+export const VENDORED_PLUGINS_DIR = path.join('.pnest', 'plugins');
+
+export interface InstallResult {
+    plugin: InstalledPlugin;
+    /** Code the user adds to their AppModule. */
+    moduleImport: string;
+}
 
 export class PluginUtils {
     /**
-     * Get all available plugins from the registry
+     * Get all plugins in the local registry (`packages/plugins`). A plugin is a
+     * directory whose package.json has a `pnest` manifest block.
      */
-    static async getAvailablePlugins(): Promise<PluginManifest[]> {
-        try {
-            const pluginDirs = await fs.readdir(PLUGIN_REGISTRY_PATH);
-
-            const plugins: PluginManifest[] = [];
-            for (const dir of pluginDirs) {
-                const manifestPath = path.join(PLUGIN_REGISTRY_PATH, dir, 'package.json');
-                if (await fs.pathExists(manifestPath)) {
-                    const packageJson = await fs.readJSON(manifestPath);
-                    const manifest = packageJson.pnest as PluginManifest;
-
-                    if (manifest) {
-                        plugins.push({
-                            ...manifest,
-                            name: dir
-                        });
-                    }
-                }
-            }
-            return plugins;
-        } catch (error) {
-            console.warn(chalk.yellow('Warning: Could not read plugins directory.'));
+    static async getAvailablePlugins(registryDir: string = PLUGINS_DIR): Promise<AvailablePlugin[]> {
+        if (!await fs.pathExists(registryDir)) {
             return [];
         }
+
+        const plugins: AvailablePlugin[] = [];
+        for (const dir of await fs.readdir(registryDir)) {
+            const packageJsonPath = path.join(registryDir, dir, 'package.json');
+            if (!await fs.pathExists(packageJsonPath)) continue;
+
+            const packageJson = await fs.readJSON(packageJsonPath);
+            const manifest = packageJson.pnest as PluginManifest | undefined;
+            if (!manifest) continue;
+
+            plugins.push({
+                ...manifest,
+                name: manifest.name || dir,
+                packageName: packageJson.name,
+                localPath: path.join(registryDir, dir),
+            });
+        }
+        return plugins;
     }
 
     /**
-     * Get plugins installed in the current project
+     * Get plugins installed in a project, from its pnest.json.
      */
-    static async getInstalledPlugins(): Promise<InstalledPlugin[]> {
-        if (!await fs.pathExists(PROJECT_CONFIG_PATH)) {
-            return [];
-        }
-
-        try {
-            const config = await fs.readJSON(PROJECT_CONFIG_PATH);
-            return config.plugins || [];
-        } catch (error) {
-            return [];
-        }
+    static async getInstalledPlugins(cwd: string = process.cwd()): Promise<InstalledPlugin[]> {
+        return (await PluginUtils.readConfig(cwd)).plugins;
     }
 
     /**
-     * Install a plugin into the current project.
-     * Resolves to true when the plugin package was loaded and set up, false when
-     * it was only recorded in pnest.json.
+     * Install a plugin into a project: npm-install its package, run its setup,
+     * and record it in pnest.json.
+     *
+     * Plugins from the local registry are packed into the project's
+     * `.pnest/plugins/` and installed from that tarball, so the project keeps
+     * working on other machines. Others are installed from npm.
      */
-    static async installPlugin(plugin: PluginManifest, provider: string): Promise<boolean> {
-        // Check if current directory is a NestJS project
-        if (!await NestUtils.isNestProject()) {
+    static async installPlugin(plugin: AvailablePlugin, provider: string, cwd: string = process.cwd()): Promise<InstallResult> {
+        if (!await NestUtils.isNestProject(cwd)) {
             throw new Error('Not a NestJS project. Please run this command in a NestJS project directory.');
         }
 
-        // 1. Update pnest.json config
-        let config = { plugins: [] };
-
-        if (await fs.pathExists(PROJECT_CONFIG_PATH)) {
-            config = await fs.readJson(PROJECT_CONFIG_PATH);
-            if (!config.plugins) config.plugins = [];
-        }
-
-        // Check if already installed
-        const existingPlugin = config.plugins.find(p => p.name === plugin.name);
-        if (existingPlugin) {
+        const config = await PluginUtils.readConfig(cwd);
+        if (config.plugins.some(p => p.name === plugin.name)) {
             throw new Error(`Plugin "${plugin.name}" is already installed.`);
         }
 
-        // Add to config
-        config.plugins.push({
+        const source = plugin.localPath
+            ? await PluginUtils.packLocalPlugin(plugin.localPath, cwd)
+            : plugin.packageName;
+        await PluginUtils.npm(['install', source], cwd);
+
+        const instance = PluginUtils.loadProjectPlugin(plugin.packageName, cwd);
+        await instance.setup(provider);
+
+        const installed: InstalledPlugin = {
             name: plugin.name,
+            version: plugin.version,
             provider,
-            version: plugin.version
+            packageName: plugin.packageName,
+            source,
+        };
+        config.plugins.push(installed);
+        await PluginUtils.writeConfig(cwd, config);
+
+        return { plugin: installed, moduleImport: instance.getModuleImport(provider) };
+    }
+
+    /**
+     * Remove a plugin from a project: run its cleanup, npm-uninstall it, delete
+     * its vendored tarball, and drop it from pnest.json.
+     */
+    static async removePlugin(pluginName: string, cwd: string = process.cwd()): Promise<void> {
+        const config = await PluginUtils.readConfig(cwd);
+        const index = config.plugins.findIndex(p => p.name === pluginName);
+        if (index === -1) {
+            throw new Error(`Plugin "${pluginName}" is not installed.`);
+        }
+        const installed = config.plugins[index];
+        const packageName = installed.packageName || `@pnest/plugin-${pluginName}`;
+
+        try {
+            await PluginUtils.loadProjectPlugin(packageName, cwd).cleanup();
+        } catch (error) {
+            console.warn(`Warning: could not run cleanup for ${packageName}: ${error.message}`);
+        }
+
+        await PluginUtils.npm(['uninstall', packageName], cwd);
+
+        if (installed.source?.startsWith('file:')) {
+            const tarball = path.resolve(cwd, installed.source.slice('file:'.length));
+            const vendoredDir = path.resolve(cwd, VENDORED_PLUGINS_DIR);
+            if (path.dirname(tarball) === vendoredDir) {
+                await fs.remove(tarball);
+                await PluginUtils.removeIfEmpty(vendoredDir);
+                await PluginUtils.removeIfEmpty(path.dirname(vendoredDir));
+            }
+        }
+
+        config.plugins.splice(index, 1);
+        await PluginUtils.writeConfig(cwd, config);
+    }
+
+    /**
+     * Pack a local plugin package into `<cwd>/.pnest/plugins/` (its prepack
+     * script builds it first) and return the npm install spec for the tarball.
+     */
+    static async packLocalPlugin(pluginDir: string, cwd: string): Promise<string> {
+        const destination = path.join(cwd, VENDORED_PLUGINS_DIR);
+        await fs.ensureDir(destination);
+
+        const stdout = await PluginUtils.npm(
+            ['pack', pluginDir, '--pack-destination', destination, '--loglevel=warn'], cwd, true,
+        );
+        // npm pack prints the tarball's file name as its last line of output.
+        const filename = stdout.trim().split(/\r?\n/).pop()?.trim();
+        if (!filename || !await fs.pathExists(path.join(destination, filename))) {
+            throw new Error(`npm pack did not produce a tarball for ${pluginDir}.`);
+        }
+        return `file:${path.posix.join('.pnest', 'plugins', filename)}`;
+    }
+
+    /**
+     * Load a plugin from the project's node_modules (not pnest's own) and
+     * return an instance of its default export.
+     */
+    static loadProjectPlugin(packageName: string, cwd: string): PNestPlugin {
+        let entry: string;
+        try {
+            entry = require.resolve(packageName, { paths: [cwd] });
+        } catch {
+            throw new Error(`${packageName} is not installed in this project.`);
+        }
+
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const pluginModule = require(entry);
+        const PluginClass = pluginModule.default ?? pluginModule;
+        const instance = typeof PluginClass === 'function' ? new PluginClass() : PluginClass;
+        if (typeof instance?.setup !== 'function' || typeof instance?.getModuleImport !== 'function') {
+            throw new Error(`${packageName} does not export a PNest plugin.`);
+        }
+        return instance as PNestPlugin;
+    }
+
+    static async readConfig(cwd: string): Promise<PNestConfig> {
+        const configPath = path.join(cwd, CONFIG_FILE);
+        if (!await fs.pathExists(configPath)) {
+            return { plugins: [] };
+        }
+        const config = await fs.readJson(configPath);
+        return { ...config, plugins: config.plugins || [] };
+    }
+
+    static async writeConfig(cwd: string, config: PNestConfig): Promise<void> {
+        await fs.writeJson(path.join(cwd, CONFIG_FILE), config, { spaces: 2 });
+    }
+
+    /**
+     * Run npm in `cwd`. Output goes to the terminal unless `capture` is set,
+     * in which case stdout is returned.
+     */
+    static async npm(args: string[], cwd: string, capture = false): Promise<string> {
+        const result = await execa('npm', args, {
+            cwd,
+            stdio: capture ? ['ignore', 'pipe', 'inherit'] : 'inherit',
         });
-
-        await fs.writeJson(PROJECT_CONFIG_PATH, config, { spaces: 2 });
-
-        // 2. Install plugin package
-        console.log(chalk.blue(`Installing @pnest/plugin-${plugin.name}...`));
-
-        try {
-            await execa('npm', ['install', `@pnest/plugin-${plugin.name}`], {
-                stdio: 'inherit'
-            });
-        } catch (error) {
-            // If package doesn't exist yet (during development), just log a warning
-            console.warn(chalk.yellow(`Warning: Could not install @pnest/plugin-${plugin.name} package. It may not exist yet.`));
-            console.log(chalk.blue('Continuing with plugin setup...'));
-        }
-
-        // 3. Load and run plugin setup
-        try {
-            const pluginModule = require(`@pnest/plugin-${plugin.name}`);
-            const pluginInstance: PNestPlugin = new pluginModule.default();
-            await pluginInstance.setup(provider);
-
-            // 4. Update NestJS module imports
-            await PluginUtils.updateModuleImports(pluginInstance, provider);
-            return true;
-        } catch (error) {
-            console.warn(chalk.yellow(`Warning: Could not load plugin module. It may not exist yet.`));
-            console.log(chalk.yellow('Plugin was added to configuration but not fully set up.'));
-            return false;
-        }
+        return result.stdout ?? '';
     }
 
-    /**
-     * Remove a plugin from the current project
-     */
-    static async removePlugin(pluginName: string): Promise<void> {
-        // 1. Check if plugin is installed
-        if (!await fs.pathExists(PROJECT_CONFIG_PATH)) {
-            throw new Error('No PNest configuration found.');
+    private static async removeIfEmpty(dir: string): Promise<void> {
+        if (await fs.pathExists(dir) && (await fs.readdir(dir)).length === 0) {
+            await fs.remove(dir);
         }
-
-        const config = await fs.readJson(PROJECT_CONFIG_PATH);
-        if (!config.plugins) {
-            throw new Error(`Plugin "${pluginName}" is not installed.`);
-        }
-
-        const pluginIndex = config.plugins.findIndex(p => p.name === pluginName);
-        if (pluginIndex === -1) {
-            throw new Error(`Plugin "${pluginName}" is not installed.`);
-        }
-
-        // 2. Load plugin and run cleanup
-        try {
-            const pluginModule = require(`@pnest/plugin-${pluginName}`);
-            const pluginInstance: PNestPlugin = new pluginModule.default();
-            await pluginInstance.cleanup();
-        } catch (error) {
-            console.warn(chalk.yellow(`Warning: Could not load plugin module for cleanup. It may not exist yet.`));
-        }
-
-        // 3. Remove from config
-        config.plugins.splice(pluginIndex, 1);
-        await fs.writeJson(PROJECT_CONFIG_PATH, config, { spaces: 2 });
-
-        // 4. Uninstall plugin package
-        console.log(chalk.blue(`Uninstalling @pnest/plugin-${pluginName}...`));
-
-        try {
-            await execa('npm', ['uninstall', `@pnest/plugin-${pluginName}`], {
-                stdio: 'inherit'
-            });
-        } catch (error) {
-            console.warn(chalk.yellow(`Warning: Could not uninstall @pnest/plugin-${pluginName} package.`));
-        }
-    }
-
-
-
-    /**
-     * Update application module imports to include the plugin
-     */
-    static async updateModuleImports(plugin: PNestPlugin, provider: string): Promise<void> {
-        try {
-            // Get module import code
-            const moduleImport = plugin.getModuleImport(provider);
-
-            // In a real implementation, this would modify the app.module.ts file
-            // For now, we'll just log what would happen
-            console.log(chalk.blue(`Plugin module import would be added to app.module.ts:`));
-            console.log(moduleImport);
-
-            // Future: Implement actual app.module.ts modification
-            // 1. Find app.module.ts file 
-            // 2. Parse the file with typescript parser
-            // 3. Add import statement
-            // 4. Add to imports array
-            // 5. Write back to file
-        } catch (error) {
-            console.warn(chalk.yellow(`Warning: Could not generate module import for ${plugin.name}.`));
-        }
-
     }
 }

@@ -3,9 +3,14 @@
     "version": "0.1.0",
     "description": "Logging plugin for PNest",
     "main": "dist/index.js",
+    "types": "dist/index.d.ts",
+    "files": [
+        "dist"
+    ],
     "scripts": {
         "build": "tsc",
-        "dev": "tsc -w"
+        "dev": "tsc -w",
+        "prepack": "npm run build"
     },
     "pnest": {
         "name": "logger",
@@ -24,16 +29,16 @@
         ]
     },
     "dependencies": {
-        "@nestjs/common": "^9.0.0",
         "pino": "^9.6.0",
+        "pino-pretty": "^13.0.0",
         "winston": "^3.17.0"
     },
     "devDependencies": {
-        "@pnest/cli": "file: ../../../cli",
+        "@nestjs/common": "^9.0.0",
+        "@pnest/cli": "0.1.0",
         "typescript": "^4.9.5"
     },
     "peerDependencies": {
-        "@nestjs/common": "^9.0.0",
-        "@nestjs/core": "^9.0.0"
+        "@nestjs/common": "^9.0.0 || ^10.0.0 || ^11.0.0"
     }
 }

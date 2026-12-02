@@ -9,35 +9,28 @@ export class PluginHandlers {
 
     async listPlugins(options: ListPluginsOptions) {
         if (options.installed) {
-            const spinner = logger.spinner("Fetching installed plugins...");
             const installedPlugins = await PluginUtils.getInstalledPlugins();
-            spinner.stop();
             if (installedPlugins.length === 0) {
-                logger.info("No plugins installed.");
+                logger.info("No plugins installed in this project.");
                 return;
             }
             logger.section("Installed plugins:");
             installedPlugins.forEach(plugin => {
-                logger.listItem(
-                    `${chalk.cyan(plugin.name)} (${plugin.version}), provider: ${plugin.provider}`,
-                )
-            }
-            );
+                logger.listItem(`${chalk.cyan(plugin.name)} (${plugin.version}, ${plugin.provider})`);
+            });
         } else {
-            const spinner = logger.spinner("Fetching available plugins...");
             const availablePlugins = await PluginUtils.getAvailablePlugins();
-            spinner.stop();
             if (availablePlugins.length === 0) {
-                logger.info("No plugins found.");
+                logger.info("No plugins available.");
                 return;
             }
             logger.section("Available plugins:");
             availablePlugins.forEach(plugin => {
+                const providers = plugin.providers.map(p => p.name).join(', ');
                 logger.listItem(
-                    `${chalk.cyan(plugin.name)} (${plugin.version}): ${plugin.description}`,
-                )
-            }
-            );
+                    `${chalk.cyan(plugin.name)} (${plugin.version}): ${plugin.description}. Providers: ${providers}`,
+                );
+            });
         }
     }
 
@@ -48,11 +41,20 @@ export class PluginHandlers {
             const pluginToInstall = availablePlugins.find(p => p.name === pluginName);
 
             if (!pluginToInstall) {
-                logger.error(`Plugin "${pluginName}" not found.`)
+                const names = availablePlugins.map(p => p.name).join(', ') || 'none';
+                logger.error(`Plugin "${pluginName}" not found. Available plugins: ${names}.`);
+                process.exitCode = 1;
                 return;
             }
 
+            const providerNames = pluginToInstall.providers.map(p => p.name);
             let provider = options.provider;
+
+            if (provider && !providerNames.includes(provider)) {
+                logger.error(`Plugin "${pluginName}" has no provider "${provider}". Choose one of: ${providerNames.join(', ')}.`);
+                process.exitCode = 1;
+                return;
+            }
 
             // If provider not specified, prompt user if multiple providers exist
             if (!provider && pluginToInstall.providers.length > 1) {
@@ -60,6 +62,7 @@ export class PluginHandlers {
                     type: 'list',
                     name: 'provider',
                     message: 'Select a provider:',
+                    default: pluginToInstall.providers.find(p => p.isDefault)?.name,
                     choices: pluginToInstall.providers.map(p => ({
                         name: `${p.name} - ${p.description}`,
                         value: p.name,
@@ -71,25 +74,28 @@ export class PluginHandlers {
                 // Use default provider if only one exists
                 provider = pluginToInstall.providers[0].name;
             } else if (!provider) {
-                logger.error(`No providers available for plugin "${pluginName}".`)
+                logger.error(`No providers available for plugin "${pluginName}".`);
+                process.exitCode = 1;
                 return;
             }
 
-            const isSetUp = await PluginUtils.installPlugin(pluginToInstall, provider);
-            if (isSetUp) {
-                logger.success(`Plugin "${pluginName}" with provider "${provider}" installed successfully!`)
-            }
+            const { moduleImport } = await PluginUtils.installPlugin(pluginToInstall, provider);
+            logger.success(`Plugin "${pluginName}" with provider "${provider}" installed.`);
+            logger.section('Add it to your AppModule:');
+            console.log(moduleImport.trim());
         } catch (error) {
-            logger.error(`Failed to install plugin: ${error.message}`)
+            logger.error(`Failed to install plugin: ${error.message}`);
+            process.exitCode = 1;
         }
     }
 
     async removePlugin(pluginName: string) {
         try {
             await PluginUtils.removePlugin(pluginName);
-            console.log(chalk.green(`Plugin "${pluginName}" removed successfully!`));
+            logger.success(`Plugin "${pluginName}" removed. Remove its import from your AppModule too.`);
         } catch (error) {
-            console.error(chalk.red(`Failed to remove plugin: ${error.message}`));
+            logger.error(`Failed to remove plugin: ${error.message}`);
+            process.exitCode = 1;
         }
     }
 }

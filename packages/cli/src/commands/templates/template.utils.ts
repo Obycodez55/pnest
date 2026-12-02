@@ -4,9 +4,10 @@ import fs from 'fs-extra';
 import chalk from "chalk";
 import execa from "execa";
 import { EXCLUDE_PATTERNS } from "../../constants/template.constants";
+import { TEMPLATES_DIR } from "../../utils/paths.utils";
 
 export class TemplateUtils {
-    private static TEMPLATES_PATH = path.join(__dirname, '../../../../templates');
+    private static TEMPLATES_PATH = TEMPLATES_DIR;
 
     /**
  * Get all available templates

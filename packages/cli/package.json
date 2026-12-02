@@ -2,8 +2,12 @@
   "name": "@pnest/cli",
   "version": "0.1.0",
   "description": "Extended NestJS CLI with plugin management",
+  "types": "dist/plugin-api.d.ts",
   "bin": {
     "pnest": "dist/index.js"
+  },
+  "engines": {
+    "node": ">=22.12"
   },
   "scripts": {
     "build": "tsc",

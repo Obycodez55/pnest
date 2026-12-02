@@ -1,5 +1,5 @@
 // packages/plugins/logger/src/index.ts
-import { PNestPlugin } from '@pnest/cli/src/interfaces/plugin.interface';
+import type { PNestPlugin } from '@pnest/cli';
 
 // Export all the components for direct usage
 export * from './logger.module';
@@ -52,11 +52,10 @@ import { LoggerModule } from '@pnest/plugin-logger';
 LoggerModule.forRoot({
   provider: 'winston',
   isGlobal: true,
+  // Passed to winston.createLogger(). Setting \`transports\` replaces the
+  // default console transport.
   providerOptions: {
     level: 'info',
-    transports: [
-      // Add any custom transports here
-    ]
   }
 })`;
       case 'pino':
