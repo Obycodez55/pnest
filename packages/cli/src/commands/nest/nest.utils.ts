@@ -4,7 +4,11 @@ import execa from "execa";
 import chalk from "chalk";
 
 export class NestUtils {
-    static async executeNestCommand(command: string): Promise<void> {
+    /**
+     * Run the NestJS CLI with the given arguments, e.g. ['generate', 'module', 'users'].
+     * Prefers the project's local `nest` binary, then a global one.
+     */
+    static async executeNestCommand(args: string[]): Promise<void> {
         try {
             let nestBin = path.resolve("node_modules", ".bin", "nest");
             if (!await fs.pathExists(nestBin)) {
@@ -17,17 +21,13 @@ export class NestUtils {
                 }
             }
 
-            // Excecute the command
-            const subProcess = execa(nestBin, command.split(" "), {
-                stdout: "inherit",
-                shell: true,
-            });
-            await subProcess;
-            if (subProcess.exitCode !== 0) {
-                console.error(chalk.red(`NestJS command failed with exit code ${subProcess.exitCode}`));
-                process.exit(subProcess.exitCode);
-            }
+            // Inherit all stdio so Nest's prompts (e.g. `nest new`) and colours work.
+            await execa(nestBin, args, { stdio: "inherit" });
         } catch (error) {
+            // The Nest CLI already printed its own error; just pass its exit code on.
+            if (typeof error.exitCode === "number") {
+                process.exit(error.exitCode);
+            }
             console.error(chalk.red(`Failed to execute NestJS command: ${error.message}`));
             process.exit(1);
         }

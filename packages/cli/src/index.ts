@@ -3,6 +3,7 @@ import { program } from 'commander';
 import chalk from 'chalk';
 import { CLI_VERSION } from './constants/commands.constants';
 import { registerCommands } from './register';
+import { NestUtils } from './commands/nest/nest.utils';
 
 // Setup CLI program
 program
@@ -14,9 +15,9 @@ registerCommands(program);
 
 // Handle unknown commands by passing to NestJS CLI
 program.on('command:*', () => {
-  const nestCommand = process.argv.slice(2).join(' ');
-  console.log(chalk.blue(`Forwarding command to NestJS CLI: ${nestCommand}`));
-  require('./utils/nest-cli.utils').executeNestCommand(nestCommand);
+  const nestArgs = process.argv.slice(2);
+  console.log(chalk.blue(`Forwarding command to NestJS CLI: ${nestArgs.join(' ')}`));
+  void NestUtils.executeNestCommand(nestArgs);
 });
 
 program.parse(process.argv);
