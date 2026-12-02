@@ -80,10 +80,16 @@ export class PluginHandlers {
                 return;
             }
 
-            const { moduleImport, moduleUpdate } = await PluginUtils.installPlugin(
+            const { moduleImport, moduleUpdate, addedDependencies, files, warnings } = await PluginUtils.installPlugin(
                 pluginToInstall, provider, process.cwd(), { updateModule: !options.skipModule },
             );
             logger.success(`Plugin "${pluginName}" with provider "${provider}" installed.`);
+            if (addedDependencies.length > 0) {
+                logger.success(`Added ${addedDependencies.join(', ')} to package.json.`);
+            }
+            files.created.forEach(file => logger.success(`Created ${file}.`));
+            files.skipped.forEach(file => logger.info(`Kept your existing ${file}.`));
+            warnings.forEach(warning => logger.warn(warning));
             if (moduleUpdate.status === 'updated') {
                 logger.success(`Added it to ${moduleUpdate.file}.`);
             } else if (moduleUpdate.status === 'unchanged') {
@@ -101,8 +107,11 @@ export class PluginHandlers {
 
     async removePlugin(pluginName: string) {
         try {
-            const moduleUpdate = await PluginUtils.removePlugin(pluginName);
+            const { moduleUpdate, keptFiles } = await PluginUtils.removePlugin(pluginName);
             logger.success(`Plugin "${pluginName}" removed.`);
+            if (keptFiles.length > 0) {
+                logger.info(`Left ${keptFiles.join(', ')} in place, since you may have edited them. Delete them if you don't need them.`);
+            }
             if (moduleUpdate.status === 'updated') {
                 logger.success(`Removed it from ${moduleUpdate.file}.`);
             } else if (moduleUpdate.status === 'manual') {

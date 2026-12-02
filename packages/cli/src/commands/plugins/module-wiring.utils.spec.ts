@@ -143,6 +143,15 @@ describe('addPluginToModule', () => {
         ));
     });
 
+    it('keeps a short entry on one line, as Prettier would', () => {
+        const short = { ...logger, moduleExpression: 'LoggerModule.forRoot()' };
+        const empty = lines("import { Module } from '@nestjs/common';", '@Module({', '  imports: [],', '})', 'export class AppModule {}');
+        const missing = lines("import { Module } from '@nestjs/common';", '@Module({', '  controllers: [],', '})', 'export class AppModule {}');
+
+        expect(addPluginToModule(empty, short).source).toContain('  imports: [LoggerModule.forRoot()],\n');
+        expect(addPluginToModule(missing, short).source).toContain('  imports: [LoggerModule.forRoot()],\n  controllers: [],\n');
+    });
+
     it('fills an empty @Module({})', () => {
         const source = lines("import { Module } from '@nestjs/common';", '@Module({})', 'export class AppModule {}');
 
@@ -150,9 +159,7 @@ describe('addPluginToModule', () => {
             "import { Module } from '@nestjs/common';",
             "import { LoggerModule } from '@pnest/plugin-logger';",
             '@Module({',
-            '  imports: [',
-            '    LoggerModule,',
-            '  ],',
+            '  imports: [LoggerModule],',
             '})',
             'export class AppModule {}',
         ));
@@ -196,6 +203,62 @@ describe('addPluginToModule', () => {
 
     it('refuses a file without a @Module class', () => {
         expect(() => addPluginToModule('export const x = 1;\n', logger)).toThrow(ModuleWiringError);
+    });
+});
+
+describe('plugins with extra imports', () => {
+    const config: PluginModuleConfig = {
+        importName: 'EnvConfigModule',
+        importFrom: '@pnest/plugin-config',
+        moduleExpression: 'EnvConfigModule.forRoot({ schema: envSchema })',
+        extraImports: [{ importName: 'envSchema', importFrom: './config/env.schema.js' }],
+    };
+    const starter = lines(
+        "import { Module } from '@nestjs/common';",
+        "import { AppController } from './app.controller.js';",
+        '',
+        '@Module({',
+        '  imports: [],',
+        '  controllers: [AppController],',
+        '})',
+        'export class AppModule {}',
+    );
+
+    it('adds every import, in order, after the existing ones', () => {
+        expect(addPluginToModule(starter, config).source).toBe(lines(
+            "import { Module } from '@nestjs/common';",
+            "import { AppController } from './app.controller.js';",
+            "import { EnvConfigModule } from '@pnest/plugin-config';",
+            "import { envSchema } from './config/env.schema.js';",
+            '',
+            '@Module({',
+            '  imports: [EnvConfigModule.forRoot({ schema: envSchema })],',
+            '  controllers: [AppController],',
+            '})',
+            'export class AppModule {}',
+        ));
+    });
+
+    it('removes them all again', () => {
+        const added = addPluginToModule(starter, config).source;
+
+        expect(removePluginFromModule(added, config).source).toBe(starter);
+    });
+
+    it('keeps an extra import that other code still uses', () => {
+        const source = lines(
+            "import { Module } from '@nestjs/common';",
+            "import { EnvConfigModule } from '@pnest/plugin-config';",
+            "import { envSchema } from './config/env.schema.js';",
+            'export const keys = Object.keys(envSchema);',
+            '@Module({ imports: [EnvConfigModule.forRoot({ schema: envSchema })] })',
+            'export class AppModule {}',
+        );
+
+        const result = removePluginFromModule(source, config).source;
+
+        expect(result).not.toContain('@pnest/plugin-config');
+        expect(result).toContain("import { envSchema } from './config/env.schema.js';");
     });
 });
 

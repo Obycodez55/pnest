@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { PluginModuleConfig } from './plugin.interface';
+import { PluginImport, PluginModuleConfig } from './plugin.interface';
 
 /** Thrown when a root module has a shape pnest won't edit safely. */
 export class ModuleWiringError extends Error { }
@@ -16,17 +16,16 @@ interface TextEdit {
 }
 
 /**
- * Add a plugin to a root module's source: an import declaration and an entry
- * in the `@Module({ imports: [...] })` array. Only the affected spans are
- * rewritten, so the rest of the file keeps its formatting. Running it twice
- * changes nothing the second time.
+ * Add a plugin to a root module's source: its import declarations and an
+ * entry in the `@Module({ imports: [...] })` array. Only the affected spans
+ * are rewritten, so the rest of the file keeps its formatting. Running it
+ * twice changes nothing the second time.
  */
 export function addPluginToModule(source: string, config: PluginModuleConfig, fileName = 'app.module.ts'): WiringResult {
+    // Each step re-parses the result of the previous one, so edits never overlap.
     const sourceFile = parse(source, fileName);
     const moduleObject = findModuleObject(sourceFile);
-    const edits: TextEdit[] = [];
-
-    edits.push(...addImportDeclaration(sourceFile, config));
+    let result = source;
 
     const importsProperty = findProperty(moduleObject, 'imports');
     if (importsProperty) {
@@ -35,59 +34,65 @@ export function addPluginToModule(source: string, config: PluginModuleConfig, fi
             throw new ModuleWiringError('the @Module `imports` value is not an array literal');
         }
         if (!array.elements.some(element => refersTo(element, config.importName))) {
-            edits.push(appendArrayElement(source, sourceFile, importsProperty, array, config.moduleExpression));
+            result = applyEdits(result, [appendArrayElement(source, sourceFile, importsProperty, array, config.moduleExpression)]).source;
         }
     } else {
-        edits.push(addImportsProperty(source, sourceFile, moduleObject, config.moduleExpression));
+        result = applyEdits(result, [addImportsProperty(source, sourceFile, moduleObject, config.moduleExpression)]).source;
     }
 
-    return applyEdits(source, edits);
+    for (const declaration of allImports(config)) {
+        result = applyEdits(result, addImportDeclaration(parse(result, fileName), declaration)).source;
+    }
+
+    return { source: result, changed: result !== source };
 }
 
 /**
- * Undo addPluginToModule: drop the plugin's entries from `imports` and, if
- * nothing else in the file uses it, its import.
+ * Undo addPluginToModule: drop the plugin's entries from `imports` and each
+ * of its imports that nothing else in the file uses.
  */
 export function removePluginFromModule(source: string, config: PluginModuleConfig, fileName = 'app.module.ts'): WiringResult {
     const sourceFile = parse(source, fileName);
     const moduleObject = findModuleObject(sourceFile);
-    const edits: TextEdit[] = [];
-    const removedRanges: Array<[number, number]> = [];
+    let result = source;
 
     const importsProperty = findProperty(moduleObject, 'imports');
     if (importsProperty && ts.isArrayLiteralExpression(importsProperty.initializer)) {
         const array = importsProperty.initializer;
         const elements = array.elements;
         const matching = elements.filter(element => refersTo(element, config.importName));
+        const edits: TextEdit[] = [];
         if (matching.length > 0 && matching.length === elements.length) {
             edits.push({ start: array.getStart(sourceFile), end: array.end, text: '[]' });
-            removedRanges.push([array.getStart(sourceFile), array.end]);
         } else {
             matching.forEach(element => {
                 const index = elements.indexOf(element);
-                const edit = index < elements.length - 1
+                edits.push(index < elements.length - 1
                     // Remove the element, its comma and the space up to the next element.
                     ? { start: element.getStart(sourceFile), end: elements[index + 1].getStart(sourceFile), text: '' }
                     // Last element: remove from the end of the previous one.
-                    : { start: elements[index - 1].end, end: element.end, text: '' };
-                edits.push(edit);
-                removedRanges.push([element.getStart(sourceFile), element.end]);
+                    : { start: elements[index - 1].end, end: element.end, text: '' });
             });
         }
+        result = applyEdits(result, edits).source;
     }
 
-    const declaration = findImportDeclaration(sourceFile, config.importFrom);
-    const specifier = declaration && findNamedImport(declaration, config.importName);
-    if (declaration && specifier) {
-        const usedElsewhere = identifierUses(sourceFile, config.importName).some(node =>
-            !isWithin(node, declaration) &&
-            !removedRanges.some(([start, end]) => node.getStart(sourceFile) >= start && node.end <= end));
+    for (const { importName, importFrom } of allImports(config)) {
+        const current = parse(result, fileName);
+        const declaration = findImportDeclaration(current, importFrom);
+        const specifier = declaration && findNamedImport(declaration, importName);
+        if (!declaration || !specifier) continue;
+        const usedElsewhere = identifierUses(current, importName).some(node => !isWithin(node, declaration));
         if (!usedElsewhere) {
-            edits.push(removeNamedImport(source, sourceFile, declaration, specifier));
+            result = applyEdits(result, [removeNamedImport(result, current, declaration, specifier)]).source;
         }
     }
 
-    return applyEdits(source, edits);
+    return { source: result, changed: result !== source };
+}
+
+function allImports(config: PluginModuleConfig): PluginImport[] {
+    return [{ importName: config.importName, importFrom: config.importFrom }, ...(config.extraImports ?? [])];
 }
 
 function parse(source: string, fileName: string): ts.SourceFile {
@@ -149,7 +154,7 @@ function findNamedImport(declaration: ts.ImportDeclaration, name: string): ts.Im
     return bindings.elements.find(element => element.name.text === name);
 }
 
-function addImportDeclaration(sourceFile: ts.SourceFile, config: PluginModuleConfig): TextEdit[] {
+function addImportDeclaration(sourceFile: ts.SourceFile, config: PluginImport): TextEdit[] {
     const statement = `import { ${config.importName} } from '${config.importFrom}';`;
     const existing = findImportDeclaration(sourceFile, config.importFrom);
 
@@ -198,6 +203,10 @@ function appendArrayElement(
     const elements = array.elements;
 
     if (elements.length === 0) {
+        const inline = `[${expression.trim()}]`;
+        if (fitsOnOneLine(`${propertyIndent}${property.name.getText(sourceFile)}: ${inline},`)) {
+            return { start: array.getStart(sourceFile), end: array.end, text: inline };
+        }
         const elementIndent = propertyIndent + '  ';
         return {
             start: array.getStart(sourceFile),
@@ -236,6 +245,10 @@ function addImportsProperty(source: string, sourceFile: ts.SourceFile, object: t
         const objectIndent = lineIndent(source, object.getStart(sourceFile));
         const propertyIndent = objectIndent + '  ';
         const elementIndent = propertyIndent + '  ';
+        const inline = `imports: [${expression.trim()}],`;
+        if (fitsOnOneLine(propertyIndent + inline)) {
+            return { start: object.getStart(sourceFile), end: object.end, text: `{\n${propertyIndent}${inline}\n${objectIndent}}` };
+        }
         return {
             start: object.getStart(sourceFile),
             end: object.end,
@@ -246,6 +259,10 @@ function addImportsProperty(source: string, sourceFile: ts.SourceFile, object: t
     const start = first.getStart(sourceFile);
     const propertyIndent = lineIndent(source, start);
     const elementIndent = propertyIndent + '  ';
+    const inline = `imports: [${expression.trim()}],`;
+    if (fitsOnOneLine(propertyIndent + inline)) {
+        return { start, end: start, text: `${inline}\n${propertyIndent}` };
+    }
     return {
         start,
         end: start,
@@ -272,6 +289,11 @@ function isWithin(node: ts.Node, ancestor: ts.Node): boolean {
 
 function lineOf(sourceFile: ts.SourceFile, position: number): number {
     return sourceFile.getLineAndCharacterOfPosition(position).line;
+}
+
+/** Single-line and within Prettier's default 80 columns, where Prettier would keep it on one line. */
+function fitsOnOneLine(line: string): boolean {
+    return !line.includes('\n') && line.length <= 80;
 }
 
 /** The whitespace at the start of the line containing `position`. */

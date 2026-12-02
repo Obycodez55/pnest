@@ -43,6 +43,8 @@ build/
 
 # Output of 'npm pack'
 *.tgz
+# ...except PNest plugins, which package.json installs from these tarballs
+!.pnest/plugins/*.tgz
 
 # Yarn Integrity file
 .yarn-integrity

@@ -4,6 +4,7 @@ import execa from "execa";
 import {
     AvailablePlugin,
     InstalledPlugin,
+    PluginContext,
     PluginManifest,
     PNestConfig,
     PNestPlugin,
@@ -30,6 +31,18 @@ export interface InstallResult {
     /** Code to add to the AppModule by hand when `moduleUpdate` is manual. */
     moduleImport: string;
     moduleUpdate: ModuleUpdate;
+    /** Packages added to the project's package.json for the plugin's files. */
+    addedDependencies: string[];
+    /** Starter files written, and ones left alone because they already existed. */
+    files: { created: string[]; skipped: string[] };
+    /** Things the user should fix, such as a git-ignored plugin tarball. */
+    warnings: string[];
+}
+
+export interface RemoveResult {
+    moduleUpdate: ModuleUpdate;
+    /** Starter files from the plugin that are still in the project (they may have been edited). */
+    keptFiles: string[];
 }
 
 export interface InstallOptions {
@@ -100,9 +113,19 @@ export class PluginUtils {
             ? await PluginUtils.packLocalPlugin(plugin.localPath, cwd)
             : plugin.packageName;
         await PluginUtils.npm(['install', source], cwd);
+        const warnings: string[] = [];
+        if (source.startsWith('file:') && await PluginUtils.isGitIgnored(source.slice('file:'.length), cwd)) {
+            warnings.push(
+                `${source.slice('file:'.length)} is ignored by git, so the project won't install elsewhere. ` +
+                `Add "!.pnest/plugins/*.tgz" to .gitignore.`,
+            );
+        }
 
+        const context = await PluginUtils.getProjectContext(cwd);
         const instance = PluginUtils.loadProjectPlugin(plugin.packageName, cwd);
-        await instance.setup(provider);
+        await instance.setup(provider, context);
+        const addedDependencies = await PluginUtils.installProjectDependencies(instance, provider, context);
+        const files = await PluginUtils.writeProjectFiles(instance, provider, context);
 
         const installed: InstalledPlugin = {
             name: plugin.name,
@@ -118,14 +141,21 @@ export class PluginUtils {
             ? { status: 'manual' as const, reason: 'you passed --skip-module' }
             : await PluginUtils.updateRootModule(instance, provider, cwd, 'add');
 
-        return { plugin: installed, moduleImport: instance.getModuleImport(provider), moduleUpdate };
+        return {
+            plugin: installed,
+            moduleImport: instance.getModuleImport(provider, context),
+            moduleUpdate,
+            addedDependencies,
+            files,
+            warnings,
+        };
     }
 
     /**
      * Remove a plugin from a project: run its cleanup, npm-uninstall it, delete
      * its vendored tarball, and drop it from pnest.json.
      */
-    static async removePlugin(pluginName: string, cwd: string = process.cwd()): Promise<ModuleUpdate> {
+    static async removePlugin(pluginName: string, cwd: string = process.cwd()): Promise<RemoveResult> {
         const config = await PluginUtils.readConfig(cwd);
         const index = config.plugins.findIndex(p => p.name === pluginName);
         if (index === -1) {
@@ -143,8 +173,13 @@ export class PluginUtils {
         } catch (error) {
             console.warn(`Warning: could not run cleanup for ${packageName}: ${errorMessage(error)}`);
         }
+        const keptFiles: string[] = [];
         if (instance) {
             moduleUpdate = await PluginUtils.updateRootModule(instance, installed.provider, cwd, 'remove');
+            const context = await PluginUtils.getProjectContext(cwd);
+            for (const file of instance.getProjectFiles?.(installed.provider, context) ?? []) {
+                if (await fs.pathExists(path.resolve(cwd, file.path))) keptFiles.push(file.path);
+            }
         }
 
         await PluginUtils.npm(['uninstall', packageName], cwd);
@@ -161,7 +196,7 @@ export class PluginUtils {
 
         config.plugins.splice(index, 1);
         await PluginUtils.writeConfig(cwd, config);
-        return moduleUpdate;
+        return { moduleUpdate, keptFiles };
     }
 
     /**
@@ -177,6 +212,7 @@ export class PluginUtils {
         if (typeof plugin.getModuleConfig !== 'function') {
             return { status: 'manual', reason: 'this plugin does not describe its module' };
         }
+        const context = await PluginUtils.getProjectContext(cwd);
         const file = await PluginUtils.findRootModule(cwd);
         if (!file) {
             return { status: 'manual', reason: 'no app.module.ts was found' };
@@ -184,7 +220,7 @@ export class PluginUtils {
         const relative = path.relative(cwd, file);
         try {
             const source = await fs.readFile(file, 'utf8');
-            const config = plugin.getModuleConfig(provider);
+            const config = plugin.getModuleConfig(provider, context);
             const result = action === 'add'
                 ? addPluginToModule(source, config, file)
                 : removePluginFromModule(source, config, file);
@@ -201,6 +237,13 @@ export class PluginUtils {
 
     /** `<sourceRoot>/app.module.ts`, with sourceRoot from nest-cli.json (default `src`). */
     static async findRootModule(cwd: string): Promise<string | undefined> {
+        const { sourceRoot } = await PluginUtils.getProjectContext(cwd);
+        const file = path.join(cwd, sourceRoot, 'app.module.ts');
+        return await fs.pathExists(file) ? file : undefined;
+    }
+
+    /** What a plugin needs to know about the project: root, source folder, module system. */
+    static async getProjectContext(cwd: string): Promise<PluginContext> {
         let sourceRoot = 'src';
         const nestCliPath = path.join(cwd, 'nest-cli.json');
         if (await fs.pathExists(nestCliPath)) {
@@ -210,8 +253,57 @@ export class PluginUtils {
                 // Keep the default when nest-cli.json isn't plain JSON.
             }
         }
-        const file = path.join(cwd, sourceRoot, 'app.module.ts');
-        return await fs.pathExists(file) ? file : undefined;
+        let moduleType: PluginContext['moduleType'] = 'cjs';
+        try {
+            if ((await fs.readJson(path.join(cwd, 'package.json'))).type === 'module') {
+                moduleType = 'esm';
+            }
+        } catch {
+            // No readable package.json: assume CommonJS.
+        }
+        return { projectDir: cwd, sourceRoot: sourceRoot.replace(/\\/g, '/').replace(/\/+$/, ''), moduleType };
+    }
+
+    /**
+     * npm-install the packages the plugin's files need, skipping any the
+     * project already lists. Returns the names that were added.
+     */
+    static async installProjectDependencies(plugin: PNestPlugin, provider: string, context: PluginContext): Promise<string[]> {
+        const wanted = plugin.getProjectDependencies?.(provider, context) ?? {};
+        const packageJson = await fs.readJson(path.join(context.projectDir, 'package.json'));
+        const listed = { ...packageJson.dependencies, ...packageJson.devDependencies };
+        const missing = Object.entries(wanted).filter(([name]) => !(name in listed));
+        if (missing.length > 0) {
+            await PluginUtils.npm(['install', ...missing.map(([name, range]) => `${name}@${range}`)], context.projectDir);
+        }
+        return missing.map(([name]) => name);
+    }
+
+    /**
+     * Write the plugin's starter files. Existing files are never overwritten,
+     * and paths that would land outside the project are refused.
+     */
+    static async writeProjectFiles(
+        plugin: PNestPlugin,
+        provider: string,
+        context: PluginContext,
+    ): Promise<{ created: string[]; skipped: string[] }> {
+        const created: string[] = [];
+        const skipped: string[] = [];
+        const root = path.resolve(context.projectDir);
+        for (const file of plugin.getProjectFiles?.(provider, context) ?? []) {
+            const target = path.resolve(root, file.path);
+            if (!target.startsWith(root + path.sep)) {
+                throw new Error(`${plugin.name} tried to write outside the project: ${file.path}`);
+            }
+            if (await fs.pathExists(target)) {
+                skipped.push(file.path);
+                continue;
+            }
+            await fs.outputFile(target, file.content);
+            created.push(file.path);
+        }
+        return { created, skipped };
     }
 
     /**
@@ -240,7 +332,7 @@ export class PluginUtils {
     static loadProjectPlugin(packageName: string, cwd: string): PNestPlugin {
         let entry: string;
         try {
-            entry = require.resolve(packageName, { paths: [cwd] });
+            entry = PluginUtils.resolvePluginEntry(packageName, cwd);
         } catch {
             throw new Error(`${packageName} is not installed in this project.`);
         }
@@ -253,6 +345,24 @@ export class PluginUtils {
             throw new Error(`${packageName} does not export a PNest plugin.`);
         }
         return instance as PNestPlugin;
+    }
+
+    /**
+     * The file that exports the plugin class: `pnest.entry` from the plugin's
+     * package.json when set, so the installer can load without the runtime
+     * code (and its peer dependencies); otherwise the package's main entry.
+     */
+    static resolvePluginEntry(packageName: string, cwd: string): string {
+        const main = require.resolve(packageName, { paths: [cwd] });
+        let packageJsonPath: string | undefined;
+        try {
+            packageJsonPath = require.resolve(`${packageName}/package.json`, { paths: [cwd] });
+        } catch {
+            return main;
+        }
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const entry: unknown = require(packageJsonPath).pnest?.entry;
+        return typeof entry === 'string' ? path.resolve(path.dirname(packageJsonPath), entry) : main;
     }
 
     static async readConfig(cwd: string): Promise<PNestConfig> {
@@ -278,6 +388,13 @@ export class PluginUtils {
             stdio: capture ? ['ignore', 'pipe', 'inherit'] : 'inherit',
         });
         return result.stdout ?? '';
+    }
+
+    /** True when `file` is in a git repository and git ignores it. */
+    static async isGitIgnored(file: string, cwd: string): Promise<boolean> {
+        // Exit code 0: ignored; 1: not ignored; 128: not a repository (or no git).
+        const result = await execa('git', ['check-ignore', '--quiet', file], { cwd, reject: false });
+        return result.exitCode === 0;
     }
 
     private static async removeIfEmpty(dir: string): Promise<void> {

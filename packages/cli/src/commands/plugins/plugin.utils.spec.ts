@@ -160,7 +160,7 @@ describe('PluginUtils', () => {
 
             expect(await PluginUtils.updateRootModule(plugin, 'alpha', tmp, 'add'))
                 .toEqual({ status: 'updated', file: path.join('src', 'app.module.ts') });
-            expect(await fs.readFile(file, 'utf8')).toContain("FakeModule.forRoot('alpha'),");
+            expect(await fs.readFile(file, 'utf8')).toContain("imports: [FakeModule.forRoot('alpha')],");
             expect(await fs.readFile(file, 'utf8')).toContain("import { FakeModule } from '@pnest/plugin-fake';");
 
             expect((await PluginUtils.updateRootModule(plugin, 'alpha', tmp, 'add')).status).toBe('unchanged');
@@ -189,6 +189,50 @@ describe('PluginUtils', () => {
 
             const { getModuleConfig, ...withoutConfig } = plugin;
             expect((await PluginUtils.updateRootModule(withoutConfig, 'alpha', tmp, 'add')).status).toBe('manual');
+        });
+    });
+
+    describe('project steps', () => {
+        it('reads the module type and sourceRoot', async () => {
+            await fs.outputJson(path.join(tmp, 'package.json'), { type: 'module' });
+            await fs.outputJson(path.join(tmp, 'nest-cli.json'), { sourceRoot: 'apps/api/src/' });
+
+            expect(await PluginUtils.getProjectContext(tmp))
+                .toEqual({ projectDir: tmp, sourceRoot: 'apps/api/src', moduleType: 'esm' });
+
+            await fs.outputJson(path.join(tmp, 'package.json'), {});
+            expect((await PluginUtils.getProjectContext(tmp)).moduleType).toBe('cjs');
+        });
+
+        it('writes new files, keeps existing ones and refuses paths outside the project', async () => {
+            await fs.outputFile(path.join(tmp, '.env.example'), 'MINE=1\n');
+            const plugin = {
+                name: 'fake',
+                getProjectFiles: () => [
+                    { path: 'src/config/env.schema.ts', content: 'schema' },
+                    { path: '.env.example', content: 'theirs' },
+                ],
+            } as any;
+            const context = { projectDir: tmp, sourceRoot: 'src', moduleType: 'cjs' as const };
+
+            expect(await PluginUtils.writeProjectFiles(plugin, 'alpha', context))
+                .toEqual({ created: ['src/config/env.schema.ts'], skipped: ['.env.example'] });
+            expect(await fs.readFile(path.join(tmp, '.env.example'), 'utf8')).toBe('MINE=1\n');
+
+            const escaping = { name: 'fake', getProjectFiles: () => [{ path: '../outside.ts', content: '' }] } as any;
+            await expect(PluginUtils.writeProjectFiles(escaping, 'alpha', context)).rejects.toThrow('outside the project');
+        });
+
+        it("loads the plugin's pnest.entry instead of its main file", async () => {
+            const dir = path.join(tmp, 'node_modules', '@pnest', 'plugin-split');
+            await fs.outputJson(path.join(dir, 'package.json'), {
+                name: '@pnest/plugin-split', main: 'runtime.js', pnest: { entry: 'installer.js' },
+            });
+            // The runtime entry needs a package the project doesn't have yet.
+            await fs.outputFile(path.join(dir, 'runtime.js'), "require('not-installed-yet');");
+            await fs.outputFile(path.join(dir, 'installer.js'), FAKE_PLUGIN_SOURCE);
+
+            expect(PluginUtils.loadProjectPlugin('@pnest/plugin-split', tmp).name).toBe('fake');
         });
     });
 });

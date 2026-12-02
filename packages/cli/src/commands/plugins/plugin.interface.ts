@@ -5,25 +5,59 @@ export interface PNestPlugin {
   dependencies: Record<string, string>;
   devDependencies?: Record<string, string>;
   providers: string[];
-  setup(provider: string, options?: any): Promise<void>;
+  setup(provider: string, context?: PluginContext): Promise<void>;
   cleanup(): Promise<void>;
-  getModuleImport(provider: string): string;
+  getModuleImport(provider: string, context?: PluginContext): string;
   /**
    * What to add to the project's root module. When a plugin provides this,
    * `pnest plugin add` edits app.module.ts itself; otherwise it prints
    * getModuleImport() for the user to paste.
    */
-  getModuleConfig?(provider: string): PluginModuleConfig;
+  getModuleConfig?(provider: string, context?: PluginContext): PluginModuleConfig;
+  /**
+   * Packages the project's own code needs (for example `zod`, when the plugin
+   * writes a schema file that imports it). `plugin add` installs the ones the
+   * project doesn't already list; `plugin remove` leaves them.
+   */
+  getProjectDependencies?(provider: string, context?: PluginContext): Record<string, string>;
+  /**
+   * Starter files for the project, relative to its root. `plugin add` writes
+   * each one that doesn't exist yet; `plugin remove` leaves them, since the
+   * user may have edited them.
+   */
+  getProjectFiles?(provider: string, context?: PluginContext): PluginFile[];
+}
+
+/** What a plugin knows about the project it's added to. */
+export interface PluginContext {
+  /** Absolute path of the project root. */
+  projectDir: string;
+  /** Source folder relative to the root, from nest-cli.json (default `src`). */
+  sourceRoot: string;
+  /** `esm` when package.json has "type": "module"; relative imports then need a `.js` suffix. */
+  moduleType: 'esm' | 'cjs';
+}
+
+export interface PluginFile {
+  /** Path relative to the project root, with forward slashes. */
+  path: string;
+  content: string;
+}
+
+/** A named import to add to the root module. */
+export interface PluginImport {
+  /** Name to import, for example `LoggerModule`. */
+  importName: string;
+  /** Module to import it from, for example `@pnest/plugin-logger` or `./config/env.schema.js`. */
+  importFrom: string;
 }
 
 /** How a plugin is wired into the root module. */
-export interface PluginModuleConfig {
-  /** Name to import, for example `LoggerModule`. */
-  importName: string;
-  /** Module to import it from, for example `@pnest/plugin-logger`. */
-  importFrom: string;
+export interface PluginModuleConfig extends PluginImport {
   /** Expression for the `imports` array, for example `LoggerModule.forRoot({ ... })`. */
   moduleExpression: string;
+  /** Other names the expression uses, for example a schema from a generated file. */
+  extraImports?: PluginImport[];
 }
 
 /** The `pnest` block of a plugin's package.json. */
