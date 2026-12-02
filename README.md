@@ -10,13 +10,13 @@ Early prototype, version 0.1.0. It is not published to npm yet, so install it fr
 
 | Command | State |
 | --- | --- |
-| `pnest new`, `build`, `start`, `generate`, `add`, `info` | Works. Forwarded to the Nest CLI with the same arguments. |
-| `pnest template <name>`, `pnest template list` | Works. The `rest-api` project it generates doesn't compile yet (see below). |
-| `pnest plugin list`, `add`, `remove` | Partly. Plugins are found and recorded in `pnest.json`, but `add` can't install or set them up yet because the plugin packages are not on npm. |
+| `pnest new`, `build`, `start`, `generate`, `add`, `info` | Works. Forwarded to the Nest CLI with the same arguments, including the `n`, `g` and `i` shorthands. |
+| `pnest template <name>`, `pnest template list` | Works. The generated `rest-api` project builds, lints and passes its unit and e2e tests. |
+| `pnest plugin list`, `add`, `remove` | Works from a source install. `add` installs the plugin into your project from a tarball and prints the import to add to `app.module.ts`; it doesn't edit the file yet. |
 
 ## Install from source
 
-You need Node.js 22.12 or newer and npm. `pnest new` also needs the Nest CLI installed globally (`npm install -g @nestjs/cli`), because there is no project-local copy to use yet.
+You need Node.js 22.12 or newer and npm. You don't need a global Nest CLI: PNest ships with one.
 
 ```bash
 git clone https://github.com/Obycodez55/pnest.git
@@ -38,11 +38,15 @@ pnest generate module users
 pnest start --watch
 ```
 
-These run the Nest CLI with the same arguments. PNest uses the project's own `node_modules/.bin/nest` when there is one, and a global `nest` otherwise. Commands PNest doesn't know, such as the `g` shorthand, are forwarded too:
+These run the Nest CLI with the same arguments, unchanged: `pnest generate --help` shows Nest's help, and `pnest start -- --port 4000` passes `--port 4000` on to your app. PNest runs the project's own `@nestjs/cli` when there is one, so the version matches the project. Otherwise it uses the copy it ships with, then a global `nest`. The exit code is Nest's.
+
+Commands PNest doesn't know are forwarded too, and the Nest CLI reports them if it doesn't know them either:
 
 ```text
-$ pnest g s users
-Forwarding command to NestJS CLI: g s users
+$ pnest update
+pnest: forwarding 'update' to the Nest CLI
+
+ Error  Invalid command: update
 ```
 
 ## Create a project from a template
@@ -80,7 +84,7 @@ The `rest-api` template (in `packages/templates/rest-api`) sets up:
 - config files for development, test and production in `src/config/environment` (the `ConfigModule` that loads them is not imported in `AppModule` yet)
 - Jest unit and e2e test setup
 
-The generated project's `npm run build` and `npm run start:dev` call `pnest build` and `pnest start`, so `pnest` has to be on your PATH. Right now both stop with type errors: the template depends on `@faker-js/faker` 9, whose type definitions need TypeScript 5, while the template pins TypeScript 4.
+The generated project's npm scripts run the Nest CLI from its own dev dependencies, so it builds and runs without `pnest` installed.
 
 ## Plugins
 
@@ -97,7 +101,7 @@ One plugin exists so far: `logger`, with `winston` and `pino` providers (`packag
 $ pnest plugin list
 [CLI] Available plugins:
 
-  ● logger (0.1.0): Logging integration for NestJS applications
+  ● logger (0.1.0): Logging integration for NestJS applications. Providers: winston, pino
 ```
 
 `pnest plugin add`, run from a Nest project folder:
@@ -105,22 +109,32 @@ $ pnest plugin list
 1. Looks the plugin up in `packages/plugins`.
 2. Asks you to pick a provider if the plugin has more than one, unless you pass `--provider`.
 3. Checks that `package.json` lists `@nestjs/core` or `@nestjs/common` (or `@nestjs/cli` as a dev dependency).
-4. Records the plugin and provider in `pnest.json`.
-5. Runs `npm install @pnest/plugin-<name>`.
-6. Runs the plugin's setup and prints the import to add to `app.module.ts`. It does not edit the file for you yet.
+4. Builds the plugin and packs it into `.pnest/plugins/` in your project, then installs that tarball. `package.json` gets `"@pnest/plugin-logger": "file:.pnest/plugins/pnest-plugin-logger-0.1.0.tgz"`. Commit `.pnest/` so the project still installs on other machines and in CI.
+5. Runs the plugin's setup, records the plugin and provider in `pnest.json`, and prints the import to add to `app.module.ts`. It doesn't edit the file for you yet.
 
-Steps 5 and 6 fail for now because `@pnest/plugin-logger` is not on npm, so the plugin is only recorded in `pnest.json`:
+The plugin packages aren't on npm yet, so this needs PNest installed from source. Once they are published, plugins without a local copy will install from npm.
 
 ```text
 $ pnest plugin add logger --provider winston
-Installing @pnest/plugin-logger...
-npm error 404 Not Found - GET https://registry.npmjs.org/@pnest%2fplugin-logger - Not found
-...
-Warning: Could not install @pnest/plugin-logger package. It may not exist yet.
-Continuing with plugin setup...
-Warning: Could not load plugin module. It may not exist yet.
-Plugin was added to configuration but not fully set up.
+added 48 packages in 8s
+Setting up logger plugin with provider: winston
+[CLI] ✔ Plugin "logger" with provider "winston" installed.
+
+[CLI] Add it to your AppModule:
+
+import { LoggerModule } from '@pnest/plugin-logger';
+
+// Add to imports array:
+LoggerModule.forRoot({
+  provider: 'winston',
+  isGlobal: true,
+  ...
+})
 ```
+
+To send Nest's own logs through it as well, create the app with `{ bufferLogs: true }` and call `app.useLogger(app.get(LoggerService))`.
+
+`pnest plugin remove <name>` runs the plugin's cleanup, uninstalls the package, deletes its tarball and removes it from `pnest.json`.
 
 ## Repository layout
 
@@ -130,6 +144,8 @@ packages/
   plugins/logger/      logger plugin with Winston and Pino providers
   templates/rest-api/  the rest-api project template
 ```
+
+`npm run build` builds the CLI and the plugins; `npm test` runs the CLI's tests.
 
 ## License
 
