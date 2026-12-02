@@ -211,6 +211,17 @@ function appendArrayElement(
     const multiline = lineOf(sourceFile, array.getStart(sourceFile)) !== lineOf(sourceFile, first.getStart(sourceFile));
     const elementIndent = multiline ? lineIndent(source, first.getStart(sourceFile)) : propertyIndent + '  ';
     const body = indentBlock(expression, elementIndent);
+
+    if (!multiline && body.includes('\n')) {
+        // A multi-line entry doesn't fit a one-line array (as `nest g module`
+        // writes it): put every entry on its own line.
+        const entries = [...elements.map(element => element.getText(sourceFile)), body];
+        return {
+            start: array.getStart(sourceFile),
+            end: array.end,
+            text: `[\n${entries.map(entry => `${elementIndent}${entry},`).join('\n')}\n${propertyIndent}]`,
+        };
+    }
     const separator = multiline ? `\n${elementIndent}` : ' ';
 
     if (elements.hasTrailingComma) {

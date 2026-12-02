@@ -4,6 +4,7 @@ import inquirer from 'inquirer';
 import { TemplateUtils } from './template.utils';
 import chalk from "chalk";
 import { logger } from "../../utils/logger";
+import { errorMessage } from '../../utils/error.utils';
 
 
 export class TemplateHandlers {
@@ -54,6 +55,7 @@ export class TemplateHandlers {
             const template = templates.find(t => t.name === templateName);
             if (!template) {
                 console.error(chalk.red(`Template "${templateName}" not found.`));
+                process.exitCode = 1;
                 return;
             }
 
@@ -84,7 +86,8 @@ export class TemplateHandlers {
             console.log(`  cd ${outputDir}`);
             console.log('  npm run start:dev');
         } catch (error) {
-            console.error(chalk.red(`Failed to create project: ${error.message}`));
+            console.error(chalk.red(`Failed to create project: ${errorMessage(error)}`));
+            process.exitCode = 1;
         }
     }
 

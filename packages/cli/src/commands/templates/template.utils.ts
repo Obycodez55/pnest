@@ -5,6 +5,7 @@ import chalk from "chalk";
 import execa from "execa";
 import { EXCLUDE_PATTERNS } from "../../constants/template.constants";
 import { TEMPLATES_DIR } from "../../utils/paths.utils";
+import { errorMessage } from '../../utils/error.utils';
 
 export class TemplateUtils {
     private static TEMPLATES_PATH = TEMPLATES_DIR;
@@ -85,24 +86,26 @@ export class TemplateUtils {
 
 
 
-        try {
-            if (!options.skipInstall) {
-                // 5. Install dependencies
-                console.log(chalk.blue('Installing dependencies...'));
+        if (!options.skipInstall) {
+            // 5. Install dependencies. Keep npm quiet unless it fails.
+            console.log(chalk.blue('Installing dependencies...'));
+            try {
                 await execa('npm', ['install'], {
                     cwd: outputDir,
-                    stdio: 'ignore'
+                    stdio: ['ignore', 'ignore', 'pipe'],
                 });
+            } catch (error) {
+                const stderr = (error as { stderr?: string }).stderr?.trim();
+                const details = stderr ? `\n${stderr.split('\n').slice(-15).join('\n')}` : '';
+                throw new Error(`Failed to install dependencies in ${outputDir}: ${errorMessage(error)}${details}`);
             }
-            // 6. Initialize git repository if requested
-            if (!options.skipGit) {
-                await execa('git', ['init'], {
-                    cwd: outputDir,
-                    stdio: 'inherit'
-                });
-            }
-        } catch (error) {
-            throw new Error(`Failed to install dependencies: ${error.message}`);
+        }
+        // 6. Initialize git repository if requested
+        if (!options.skipGit) {
+            await execa('git', ['init'], {
+                cwd: outputDir,
+                stdio: 'inherit'
+            });
         }
     }
 

@@ -3,6 +3,7 @@ import { PluginUtils } from './plugin.utils';
 import { AddPluginOptions, ListPluginsOptions } from './plugin.interface';
 import { logger } from '../../utils/logger';
 import inquirer from 'inquirer';
+import { errorMessage } from '../../utils/error.utils';
 
 export class PluginHandlers {
     constructor() { }
@@ -93,7 +94,7 @@ export class PluginHandlers {
                 console.log(moduleImport.trim());
             }
         } catch (error) {
-            logger.error(`Failed to install plugin: ${error.message}`);
+            logger.error(`Failed to install plugin: ${errorMessage(error)}`);
             process.exitCode = 1;
         }
     }
@@ -108,7 +109,7 @@ export class PluginHandlers {
                 logger.info(`Didn't edit your AppModule (${moduleUpdate.reason}). Remove its import there yourself.`);
             }
         } catch (error) {
-            logger.error(`Failed to remove plugin: ${error.message}`);
+            logger.error(`Failed to remove plugin: ${errorMessage(error)}`);
             process.exitCode = 1;
         }
     }

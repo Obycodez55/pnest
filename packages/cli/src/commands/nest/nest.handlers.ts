@@ -1,5 +1,6 @@
 import chalk from 'chalk';
 import { NestUtils } from './nest.utils';
+import { errorMessage } from '../../utils/error.utils';
 
 export type NestRunner = (command: string, args: readonly string[]) => Promise<number>;
 
@@ -13,7 +14,7 @@ export class NestHandlers {
         try {
             process.exitCode = await this.runNest(command, args);
         } catch (error) {
-            console.error(chalk.red(error.message));
+            console.error(chalk.red(errorMessage(error)));
             process.exitCode = 1;
         }
     }

@@ -11,6 +11,7 @@ import {
 import { NestUtils } from '../nest/nest.utils';
 import { addPluginToModule, ModuleWiringError, removePluginFromModule } from './module-wiring.utils';
 import { PLUGINS_DIR } from '../../utils/paths.utils';
+import { errorMessage } from '../../utils/error.utils';
 
 const CONFIG_FILE = 'pnest.json';
 
@@ -140,7 +141,7 @@ export class PluginUtils {
             instance = PluginUtils.loadProjectPlugin(packageName, cwd);
             await instance.cleanup();
         } catch (error) {
-            console.warn(`Warning: could not run cleanup for ${packageName}: ${error.message}`);
+            console.warn(`Warning: could not run cleanup for ${packageName}: ${errorMessage(error)}`);
         }
         if (instance) {
             moduleUpdate = await PluginUtils.updateRootModule(instance, installed.provider, cwd, 'remove');
@@ -193,7 +194,7 @@ export class PluginUtils {
             await fs.writeFile(file, result.source);
             return { status: 'updated', file: relative };
         } catch (error) {
-            const reason = error instanceof ModuleWiringError ? `${relative}: ${error.message}` : error.message;
+            const reason = error instanceof ModuleWiringError ? `${relative}: ${errorMessage(error)}` : errorMessage(error);
             return { status: 'manual', reason };
         }
     }

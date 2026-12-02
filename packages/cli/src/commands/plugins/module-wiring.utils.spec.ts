@@ -100,6 +100,27 @@ describe('addPluginToModule', () => {
             .toContain('@Module({ imports: [UsersModule, LoggerModule], providers: [] })');
     });
 
+    it('spreads a one-line array over several lines for a multi-line entry', () => {
+        const source = lines(
+            "import { Module } from '@nestjs/common';",
+            '@Module({',
+            '  imports: [UsersModule, CatsModule],',
+            '})',
+            'export class AppModule {}',
+        );
+
+        expect(addPluginToModule(source, logger).source).toContain(lines(
+            '  imports: [',
+            '    UsersModule,',
+            '    CatsModule,',
+            '    LoggerModule.forRoot({',
+            "      provider: 'winston',",
+            '      isGlobal: true,',
+            '    }),',
+            '  ],',
+        ));
+    });
+
     it('adds an imports property when there is none', () => {
         const source = lines(
             "import { Module } from '@nestjs/common';",
