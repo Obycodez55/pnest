@@ -1,7 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
-import * as request from 'supertest';
+import request from 'supertest';
 import { AppModule } from './../src/app.module';
+import { AppEnum } from './../src/common/enums/app.enum';
+import { SuccessMessages } from './../src/common/enums/success-messages.enum';
 
 describe('AppController (e2e)', () => {
   let app: INestApplication;
@@ -12,13 +14,33 @@ describe('AppController (e2e)', () => {
     }).compile();
 
     app = moduleFixture.createNestApplication();
+    // Match main.ts so routes live under the same prefix.
+    app.setGlobalPrefix(AppEnum.API_PREFIX);
     await app.init();
   });
 
-  it('/ (GET)', () => {
+  afterEach(async () => {
+    await app.close();
+  });
+
+  it(`/${AppEnum.API_PREFIX} (GET)`, () => {
     return request(app.getHttpServer())
-      .get('/')
+      .get(`/${AppEnum.API_PREFIX}`)
       .expect(200)
-      .expect('Hello World!');
+      .expect(({ body }) => {
+        expect(body.status).toBe('SUCCESS');
+        expect(body.message).toBe(SuccessMessages.WELCOME);
+        expect(typeof body.data.response).toBe('string');
+      });
+  });
+
+  it(`/${AppEnum.API_PREFIX}/health-check (GET)`, () => {
+    return request(app.getHttpServer())
+      .get(`/${AppEnum.API_PREFIX}/health-check`)
+      .expect(200)
+      .expect(({ body }) => {
+        expect(body.message).toBe(SuccessMessages.HEALTH_CHECK_SUCCESS);
+        expect(body.data.status).toBe('OK');
+      });
   });
 });

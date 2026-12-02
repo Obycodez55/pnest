@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
+import { SuccessMessages } from './common/enums/success-messages.enum';
 
 describe('AppController', () => {
   let appController: AppController;
@@ -15,8 +16,21 @@ describe('AppController', () => {
   });
 
   describe('root', () => {
-    it('should return "Hello World!"', () => {
-      expect(appController.getHello()).toBe('Hello World!');
+    it('returns a welcome message with an attributed quote', () => {
+      const response = appController.getHello();
+
+      expect(response.status).toBe('SUCCESS');
+      expect(response.message).toBe(SuccessMessages.WELCOME);
+      expect(response.data.response).toMatch(/ - \S/);
+    });
+  });
+
+  describe('health check', () => {
+    it('reports OK', () => {
+      const response = appController.healthCheck();
+
+      expect(response.message).toBe(SuccessMessages.HEALTH_CHECK_SUCCESS);
+      expect(response.data.status).toBe('OK');
     });
   });
 });

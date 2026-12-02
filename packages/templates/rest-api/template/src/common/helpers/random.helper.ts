@@ -46,7 +46,7 @@ export class RandomHelper{
        * @returns A string containing a last name
        */
       public static getRandomLastName(): string {
-        return faker.name.lastName();
+        return faker.person.lastName();
       }
     
       /**
