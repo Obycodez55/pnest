@@ -1,4 +1,4 @@
 export enum AppEndpoints {
-    INDEX = '/',
-    HEALTH_CHECK = '/health-check',
+  INDEX = '/',
+  HEALTH_CHECK = '/health-check',
 }

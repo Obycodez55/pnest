@@ -1,9 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
-import { AppModule } from './../src/app.module';
-import { AppEnum } from './../src/common/enums/app.enum';
-import { SuccessMessages } from './../src/common/enums/success-messages.enum';
+import { AppModule } from './../src/app.module.js';
+import { AppEnum } from './../src/common/enums/app.enum.js';
+import { SuccessMessages } from './../src/common/enums/success-messages.enum.js';
 
 describe('AppController (e2e)', () => {
   let app: INestApplication;

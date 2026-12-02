@@ -16,7 +16,7 @@ Early prototype, version 0.1.0. It is not published to npm yet, so install it fr
 
 ## Install from source
 
-You need Node.js 22.12 or newer and npm. You don't need a global Nest CLI: PNest ships with one.
+You need Node.js 22.22.3 or newer (on the 22 line) or 24.15 or newer, which is what the Nest 12 CLI requires, and npm. You don't need a global Nest CLI: PNest ships with Nest CLI 12.
 
 ```bash
 git clone https://github.com/Obycodez55/pnest.git
@@ -38,7 +38,9 @@ pnest generate module users
 pnest start --watch
 ```
 
-These run the Nest CLI with the same arguments, unchanged: `pnest generate --help` shows Nest's help, and `pnest start -- --port 4000` passes `--port 4000` on to your app. PNest runs the project's own `@nestjs/cli` when there is one, so the version matches the project. Otherwise it uses the copy it ships with, then a global `nest`. The exit code is Nest's.
+These run the Nest CLI with the same arguments, unchanged: `pnest generate --help` shows Nest's help, and `pnest start -- --port 4000` passes `--port 4000` on to your app. PNest runs the project's own `@nestjs/cli` when there is one, so the version matches the project. Otherwise it uses the copy it ships with (Nest CLI 12), then a global `nest`. The exit code is Nest's.
+
+`pnest new` creates Nest's own starter, which pins Vitest 4. npm 10, the version bundled with Node 22, crashes while installing that (`Cannot read properties of null (reading 'edgesOut')`). Use npm 11, which Node 24 ships, or run `pnest new <name> --skip-install` and install with npm 11. Projects from the `rest-api` template don't have this problem.
 
 Commands PNest doesn't know are forwarded too, and the Nest CLI reports them if it doesn't know them either:
 
@@ -76,13 +78,13 @@ Next steps:
 | `--skip-install` | Don't run `npm install`. |
 | `--skip-git` | Don't run `git init`. |
 
-The `rest-api` template (in `packages/templates/rest-api`) sets up:
+The `rest-api` template (in `packages/templates/rest-api`) is a Nest 12 project: ESM, TypeScript 6 in strict mode, Vitest, oxlint and Prettier, matching what `nest new` generates. On top of that it sets up:
 
 - a global `api/v1` route prefix, CORS, and a `ValidationPipe` that strips and rejects unknown fields
 - Swagger UI at `/api`, with bearer auth configured
 - a `ResponseDto` with a `{ status, message, data }` shape, used by `GET /api/v1/health-check`
 - config files for development, test and production in `src/config/environment` (the `ConfigModule` that loads them is not imported in `AppModule` yet)
-- Jest unit and e2e test setup
+- unit and e2e tests for its routes
 
 The generated project's npm scripts run the Nest CLI from its own dev dependencies, so it builds and runs without `pnest` installed.
 
@@ -95,7 +97,7 @@ pnest plugin list --installed
 pnest plugin remove <name>
 ```
 
-One plugin exists so far: `logger`, with `winston` and `pino` providers (`packages/plugins/logger`). Auth, email, upload and config plugins are planned but not started.
+One plugin exists so far: `logger`, with `winston` and `pino` providers (`packages/plugins/logger`). It works with Nest 9 through 12, in CommonJS and ESM projects. Auth, email, upload and config plugins are planned but not started.
 
 ```text
 $ pnest plugin list
