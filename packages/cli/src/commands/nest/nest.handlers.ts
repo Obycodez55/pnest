@@ -1,15 +1,20 @@
-import { Command } from 'commander';
+import chalk from 'chalk';
 import { NestUtils } from './nest.utils';
 
+export type NestRunner = (command: string, args: readonly string[]) => Promise<number>;
+
 export class NestHandlers {
-    constructor() { }
+    constructor(private readonly runNest: NestRunner = (command, args) => NestUtils.runNestCommand(command, args)) { }
 
     /**
-     * Forward a passthrough command to the NestJS CLI.
-     * Commander calls actions with (declared args, options, command); the
-     * `[options...]` argument collects everything after the command name.
+     * Forward a command to the Nest CLI and exit with its exit code.
      */
-    async handlePasssthroughCommand(args: string[], _options: Record<string, unknown>, command: Command): Promise<void> {
-        return NestUtils.executeNestCommand([command.name(), ...args]);
+    async handlePassthroughCommand(command: string, args: readonly string[]): Promise<void> {
+        try {
+            process.exitCode = await this.runNest(command, args);
+        } catch (error) {
+            console.error(chalk.red(error.message));
+            process.exitCode = 1;
+        }
     }
 }
