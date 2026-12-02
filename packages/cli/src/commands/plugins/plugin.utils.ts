@@ -1,11 +1,12 @@
 import * as path from "path";
-import { PluginManifest, PNestPlugin } from "./plugin.interface";
+import { InstalledPlugin, PluginManifest, PNestPlugin } from "./plugin.interface";
 import fs from 'fs-extra';
 import chalk from "chalk";
 import execa from "execa";
 import { NestUtils } from '../nest/nest.utils';
 
-const PLUGIN_REGISTRY_PATH = path.join(__dirname, '../../../plugins');
+// From dist/commands/plugins (or src/commands/plugins) up to packages/plugins.
+const PLUGIN_REGISTRY_PATH = path.join(__dirname, '../../../../plugins');
 const PROJECT_CONFIG_PATH = path.join(process.cwd(), 'pnest.json');
 
 export class PluginUtils {
@@ -41,7 +42,7 @@ export class PluginUtils {
     /**
      * Get plugins installed in the current project
      */
-    static async getInstalledPlugins(): Promise<PluginManifest[]> {
+    static async getInstalledPlugins(): Promise<InstalledPlugin[]> {
         if (!await fs.pathExists(PROJECT_CONFIG_PATH)) {
             return [];
         }
@@ -55,9 +56,11 @@ export class PluginUtils {
     }
 
     /**
-     * Install a plugin into the current project
+     * Install a plugin into the current project.
+     * Resolves to true when the plugin package was loaded and set up, false when
+     * it was only recorded in pnest.json.
      */
-    static async installPlugin(plugin: PluginManifest, provider: string): Promise<void> {
+    static async installPlugin(plugin: PluginManifest, provider: string): Promise<boolean> {
         // Check if current directory is a NestJS project
         if (!await NestUtils.isNestProject()) {
             throw new Error('Not a NestJS project. Please run this command in a NestJS project directory.');
@@ -107,9 +110,11 @@ export class PluginUtils {
 
             // 4. Update NestJS module imports
             await PluginUtils.updateModuleImports(pluginInstance, provider);
+            return true;
         } catch (error) {
             console.warn(chalk.yellow(`Warning: Could not load plugin module. It may not exist yet.`));
             console.log(chalk.yellow('Plugin was added to configuration but not fully set up.'));
+            return false;
         }
     }
 

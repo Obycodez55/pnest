@@ -21,6 +21,13 @@ export interface PluginManifest {
   }[];
 }
 
+/** A plugin entry as recorded in the project's pnest.json */
+export interface InstalledPlugin {
+  name: string;
+  provider: string;
+  version: string;
+}
+
 export interface ListPluginsOptions {
   installed?: boolean;
 }

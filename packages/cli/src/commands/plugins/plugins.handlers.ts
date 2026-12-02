@@ -19,7 +19,7 @@ export class PluginHandlers {
             logger.section("Installed plugins:");
             installedPlugins.forEach(plugin => {
                 logger.listItem(
-                    `${chalk.cyan(plugin.name)} (${plugin.version}): ${plugin.description}`,
+                    `${chalk.cyan(plugin.name)} (${plugin.version}), provider: ${plugin.provider}`,
                 )
             }
             );
@@ -28,10 +28,10 @@ export class PluginHandlers {
             const availablePlugins = await PluginUtils.getAvailablePlugins();
             spinner.stop();
             if (availablePlugins.length === 0) {
-                logger.info("No plugins installed.");
+                logger.info("No plugins found.");
                 return;
             }
-            logger.section("Installed plugins:");
+            logger.section("Available plugins:");
             availablePlugins.forEach(plugin => {
                 logger.listItem(
                     `${chalk.cyan(plugin.name)} (${plugin.version}): ${plugin.description}`,
@@ -75,8 +75,10 @@ export class PluginHandlers {
                 return;
             }
 
-            await PluginUtils.installPlugin(pluginToInstall, provider);
-            logger.success(`Plugin "${pluginName}" with provider "${provider}" installed successfully!`)
+            const isSetUp = await PluginUtils.installPlugin(pluginToInstall, provider);
+            if (isSetUp) {
+                logger.success(`Plugin "${pluginName}" with provider "${provider}" installed successfully!`)
+            }
         } catch (error) {
             logger.error(`Failed to install plugin: ${error.message}`)
         }
