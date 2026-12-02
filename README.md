@@ -97,7 +97,12 @@ pnest plugin list --installed
 pnest plugin remove <name>
 ```
 
-One plugin exists so far: `logger`, with `winston` and `pino` providers (`packages/plugins/logger`). It works with Nest 9 through 12, in CommonJS and ESM projects. Auth, email, upload and config plugins are planned but not started.
+Two plugins exist so far. Both work with Nest 9 through 12, in CommonJS and ESM projects. Auth, email and upload plugins are planned but not started.
+
+| Plugin | Providers | What it adds |
+| --- | --- | --- |
+| `logger` (`packages/plugins/logger`) | `winston` (default), `pino` | A `LoggerModule` and `LoggerService` backed by the provider. |
+| `config` (`packages/plugins/config`) | `zod` (default), `class-validator` | Environment config checked at startup, built on `@nestjs/config`. |
 
 ```text
 $ pnest plugin list
@@ -111,7 +116,7 @@ $ pnest plugin list
 1. Looks the plugin up in `packages/plugins`.
 2. Asks you to pick a provider if the plugin has more than one, unless you pass `--provider`.
 3. Checks that `package.json` lists `@nestjs/core` or `@nestjs/common` (or `@nestjs/cli` as a dev dependency).
-4. Builds the plugin and packs it into `.pnest/plugins/` in your project, then installs that tarball. `package.json` gets `"@pnest/plugin-logger": "file:.pnest/plugins/pnest-plugin-logger-0.1.0.tgz"`. Commit `.pnest/` so the project still installs on other machines and in CI.
+4. Builds the plugin and packs it into `.pnest/plugins/` in your project, then installs that tarball. `package.json` gets `"@pnest/plugin-logger": "file:.pnest/plugins/pnest-plugin-logger-0.1.0.tgz"`. Commit `.pnest/` so the project still installs on other machines and in CI. If your `.gitignore` ignores `*.tgz`, PNest warns you; add `!.pnest/plugins/*.tgz` (the `rest-api` template already has it).
 5. Runs the plugin's setup and records the plugin and provider in `pnest.json`.
 6. Adds the import and the module to `app.module.ts` (under `sourceRoot` from `nest-cli.json`, `src` by default). Only those lines change, and running it again changes nothing. If the file isn't there, or its `@Module` `imports` isn't a plain array, it leaves the file alone and prints the code to add instead. So does `--skip-module`.
 
@@ -147,13 +152,48 @@ Setting up logger plugin with provider: winston
 
 To send Nest's own logs through it as well, create the app with `{ bufferLogs: true }` and call `app.useLogger(app.get(LoggerService))`.
 
-`pnest plugin remove <name>` runs the plugin's cleanup, removes it from `app.module.ts`, uninstalls the package, deletes its tarball and removes it from `pnest.json`. It keeps the import if something else in the file still uses it.
+### The config plugin
+
+`pnest plugin add config` writes `src/config/env.schema.ts` and `.env.example`, adds `@nestjs/config` (the major that matches your Nest version) and `zod` or `class-validator` if the project doesn't have them, and wires it in:
+
+```ts
+import { EnvConfigModule } from '@pnest/plugin-config';
+import { envSchema } from './config/env.schema.js';
+
+@Module({
+  imports: [EnvConfigModule.forRoot({ schema: envSchema })],
+})
+```
+
+The schema lists the variables the app reads, with types and defaults:
+
+```ts
+export const envSchema = z.object({
+  NODE_ENV: z
+    .enum(['development', 'test', 'production'])
+    .default('development'),
+  PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+});
+```
+
+`ConfigService` then returns the parsed values (`config.get('PORT')` is the number `3000` unless `PORT` or `.env` says otherwise), and the app refuses to start if a value is wrong:
+
+```text
+EnvValidationError: Invalid environment variables:
+  - NODE_ENV: Invalid option: expected one of "development"|"test"|"production"
+  - PORT: Invalid input: expected number, received NaN
+```
+
+`EnvConfigModule.forRoot({ schema })` takes any Standard Schema (Zod, Valibot, ArkType), on any `@nestjs/config` version. With `--provider class-validator` the schema file has an `Env` class with decorators and a `validateEnv()` function, passed as `forRoot({ validate: validateEnv })`. The module is global, caches values, and expands `${VAR}` references in `.env`.
+
+`pnest plugin remove <name>` runs the plugin's cleanup, removes it from `app.module.ts`, uninstalls the package, deletes its tarball and removes it from `pnest.json`. It keeps an import if something else in the file still uses it. Files the plugin created (like the env schema) and packages it added for them (like `zod`) stay, since your code may use them; it tells you which.
 
 ## Repository layout
 
 ```text
 packages/
   cli/                 the pnest command (commander)
+  plugins/config/      config plugin: env validation on @nestjs/config
   plugins/logger/      logger plugin with Winston and Pino providers
   templates/rest-api/  the rest-api project template
 ```

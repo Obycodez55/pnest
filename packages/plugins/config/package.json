@@ -1,0 +1,52 @@
+{
+    "name": "@pnest/plugin-config",
+    "version": "0.1.0",
+    "description": "Validated environment config for PNest",
+    "main": "dist/index.js",
+    "types": "dist/index.d.ts",
+    "files": [
+        "dist"
+    ],
+    "scripts": {
+        "build": "tsc",
+        "dev": "tsc -w",
+        "prepack": "npm run build",
+        "test": "jest"
+    },
+    "pnest": {
+        "entry": "dist/plugin.js",
+        "name": "config",
+        "version": "0.1.0",
+        "description": "Environment config validated at startup, built on @nestjs/config",
+        "providers": [
+            {
+                "name": "zod",
+                "description": "Zod schema (any Standard Schema library works)",
+                "isDefault": true
+            },
+            {
+                "name": "class-validator",
+                "description": "class-validator decorators on an Env class"
+            }
+        ]
+    },
+    "devDependencies": {
+        "@nestjs/common": "^12.6.3",
+        "@nestjs/config": "^12.1.1",
+        "@pnest/cli": "0.1.0",
+        "@types/jest": "^29.5.14",
+        "@types/node": "^18.11.9",
+        "jest": "^29.2.2",
+        "ts-jest": "^29.4.15",
+        "typescript": "^6.0.3"
+    },
+    "peerDependencies": {
+        "@nestjs/common": "^9.0.0 || ^10.0.0 || ^11.0.0 || ^12.0.0",
+        "@nestjs/config": "^2.0.0 || ^3.0.0 || ^4.0.0 || ^12.0.0"
+    },
+    "peerDependenciesMeta": {
+        "@nestjs/config": {
+            "optional": true
+        }
+    }
+}
